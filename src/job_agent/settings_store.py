@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import html as html_lib
 import io
 import json
 import os
@@ -11,6 +12,8 @@ import subprocess
 import sys
 import threading
 import time
+import xml.etree.ElementTree as ET
+import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -21,7 +24,14 @@ from pypdf import PdfReader
 
 from .config import UserConfig, get_project_root, load_user_config
 from .db import Database
-from .master import MasterBullet, MasterEducation, MasterExperience, MasterProfile, QABank
+from .master import (
+    MasterBullet,
+    MasterEducation,
+    MasterExperience,
+    MasterProfile,
+    QABank,
+    SkillItem,
+)
 from .presets import (
     EMAIL_PROVIDER_PRESETS,
     LLM_PROVIDER_PRESETS,
@@ -289,18 +299,42 @@ def read_safe_app_settings(
             if row:
                 bullets = 0
                 school = ""
+                major_val = ""
+                grad_val: int | None = None
+                skills_count = 0
+                experiences_preview: list[dict[str, Any]] = []
                 try:
                     prof = json.loads(row["profile_json"] or "{}")
-                    school = str((prof.get("education") or {}).get("school") or "")
+                    edu = prof.get("education") or {}
+                    school = str(edu.get("school") or "")
+                    major_val = str(edu.get("major") or "")
+                    if edu.get("graduation_year"):
+                        grad_val = int(edu["graduation_year"])
+                    skills_count = len(prof.get("skills") or [])
                     for exp in prof.get("experiences") or []:
-                        bullets += len(exp.get("bullets") or [])
-                except json.JSONDecodeError:
+                        b_list = exp.get("bullets") or []
+                        bullets += len(b_list)
+                        experiences_preview.append(
+                            {
+                                "organization": str(exp.get("organization") or ""),
+                                "role": str(exp.get("role") or ""),
+                                "period": str(exp.get("period") or ""),
+                                "category": str(exp.get("category") or "project"),
+                                "bullet_count": len(b_list),
+                            }
+                        )
+                except (json.JSONDecodeError, ValueError, TypeError):
                     pass
                 master_summary = {
                     "loaded": True,
                     "version_tag": row["version_tag"],
                     "school": school,
+                    "major": major_val,
+                    "graduation_year": grad_val,
                     "bullets": bullets,
+                    "experiences_count": len(experiences_preview),
+                    "skills_count": skills_count,
+                    "experiences_preview": experiences_preview,
                     "updated_at": row["created_at"],
                 }
 
@@ -706,7 +740,145 @@ def _extract_resume_text(raw_bytes: bytes, suffix: str) -> str:
         reader = PdfReader(io.BytesIO(raw_bytes))
         pages = [page.extract_text() or "" for page in reader.pages]
         return "\n".join(pages).strip()
+    if suffix == ".docx":
+        with zipfile.ZipFile(io.BytesIO(raw_bytes)) as zf:
+            xml_bytes = zf.read("word/document.xml")
+        root_el = ET.fromstring(xml_bytes)
+        ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+        paras: list[str] = []
+        for p in root_el.findall(".//w:p", ns):
+            texts = [t.text for t in p.findall(".//w:t", ns) if t.text]
+            if texts:
+                paras.append("".join(texts).strip())
+        return "\n".join(paras).strip()
+    if suffix in {".html", ".htm"}:
+        raw_html = raw_bytes.decode("utf-8", errors="ignore")
+        cleaned = re.sub(r"<(script|style)[^>]*>.*?</\1>", " ", raw_html, flags=re.IGNORECASE | re.DOTALL)
+        cleaned = re.sub(r"<(br|p|div|li|tr|h[1-6])[^>]*>", "\n", cleaned, flags=re.IGNORECASE)
+        cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+        cleaned = html_lib.unescape(cleaned)
+        lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in cleaned.splitlines()]
+        return "\n".join(ln for ln in lines if ln).strip()
     return raw_bytes.decode("utf-8", errors="ignore").strip()
+
+
+def _parse_resume_with_llm(
+    extracted_text: str,
+    cfg: UserConfig,
+    *,
+    version_tag: str,
+) -> tuple[MasterProfile, dict[str, Any]] | None:
+    """Use the user's configured LLM to extract a complete factual MasterProfile + profile preferences."""
+    if os.getenv("PYTEST_CURRENT_TEST"):
+        return None
+    try:
+        from .llm.factory import build_llm_provider
+
+        provider = build_llm_provider(cfg)
+    except Exception:  # noqa: BLE001 — fallback cleanly if LLM isn't configured
+        return None
+
+    system_prompt = (
+        "你是严谨的中文简历结构化解析引擎。你必须严格忠于用户提供的简历原文，"
+        "严禁编造任何未出现的数字、公司、项目、学校或技能。只返回合法 JSON。"
+    )
+    user_prompt = (
+        "请将以下个人简历全文解析为结构化 JSON，包含以下字段：\n"
+        "{\n"
+        '  "education": {"school": "", "college": "", "major": "", "degree": "", "period": "", "graduation_year": 2027, "core_courses": []},\n'
+        '  "certifications": ["证书1"],\n'
+        '  "skills": [{"name": "技能名", "level": "熟练/掌握/了解", "category": "专业/工具/语言"}],\n'
+        '  "experiences": [\n'
+        '    {"id": "EXP1", "category": "internship|project|training", "organization": "公司或项目名称", "role": "职位或角色", "period": "起止时间", "bullets": [{"id": "B1", "text": "完整事实要点", "tags": ["关键词"], "facts": ["关键数字或成果"]}]}\n'
+        "  ],\n"
+        '  "proper_nouns_whitelist": ["出现的专有名词/产品名/工具名"],\n'
+        '  "suggested_preferences": {"major": "", "graduation_year": 2027, "degree": "", "target_roles": [], "primary_cities": []}\n'
+        "}\n"
+        "要求：\n"
+        "1. 保留所有实习经历、个人/竞赛项目、校园经历，category 只能取 internship、project、training 三者之一；\n"
+        "2. 每条 bullet 必须有全局唯一 id（如 B1, B2, B3...）；\n"
+        "3. 不要在学院名后添加多余宣传头衔（如国家一流本科专业建设点等）。\n\n"
+        f"简历原文：\n{extracted_text[:12000]}"
+    )
+    try:
+        raw = provider.generate_json(
+            system_prompt=system_prompt,
+            user_prompt=user_prompt,
+            model=cfg.llm.default_model or None,
+        )
+        if not isinstance(raw, dict):
+            return None
+        edu_raw = raw.get("education") or {}
+        grad_yr = int(edu_raw.get("graduation_year") or cfg.profile.graduation_year or 2027)
+        edu = MasterEducation(
+            school=str(edu_raw.get("school") or "未填写院校").strip(),
+            college=str(edu_raw.get("college") or "").strip(),
+            major=str(edu_raw.get("major") or cfg.profile.major or "未填写专业").strip(),
+            degree=str(edu_raw.get("degree") or cfg.profile.degree or "本科").strip(),
+            period=str(edu_raw.get("period") or f"{grad_yr - 4}.09 - {grad_yr}.06").strip(),
+            graduation_year=grad_yr,
+            core_courses=[str(c).strip() for c in (edu_raw.get("core_courses") or []) if str(c).strip()],
+        )
+        skills: list[SkillItem] = []
+        for s in raw.get("skills") or []:
+            if isinstance(s, dict) and str(s.get("name") or "").strip():
+                skills.append(
+                    SkillItem(
+                        name=str(s["name"]).strip(),
+                        level=str(s.get("level") or "熟练").strip(),
+                        category=str(s.get("category") or "专业技能").strip(),
+                    )
+                )
+        exps: list[MasterExperience] = []
+        b_seq = 1
+        for e_idx, exp in enumerate(raw.get("experiences") or [], start=1):
+            if not isinstance(exp, dict):
+                continue
+            cat = str(exp.get("category") or "project").strip().lower()
+            if cat not in {"internship", "project", "training"}:
+                cat = "project"
+            bullets: list[MasterBullet] = []
+            for b in exp.get("bullets") or []:
+                b_txt = str(b.get("text") if isinstance(b, dict) else b or "").strip()
+                if not b_txt:
+                    continue
+                bullets.append(
+                    MasterBullet(
+                        id=f"B{b_seq}",
+                        text=b_txt[:400],
+                        tags=[str(t).strip() for t in (b.get("tags") or []) if str(t).strip()] if isinstance(b, dict) else [],
+                        facts=[str(f).strip() for f in (b.get("facts") or []) if str(f).strip()] if isinstance(b, dict) else [],
+                    )
+                )
+                b_seq += 1
+            if not bullets:
+                continue
+            exps.append(
+                MasterExperience(
+                    id=f"EXP{e_idx}",
+                    category=cat,  # type: ignore[arg-type]
+                    organization=str(exp.get("organization") or f"经历 {e_idx}").strip(),
+                    role=str(exp.get("role") or "核心成员").strip(),
+                    period=str(exp.get("period") or "").strip(),
+                    bullets=bullets,
+                )
+            )
+        if not exps:
+            return None
+        profile = MasterProfile(
+            version_tag=version_tag,
+            education=edu,
+            certifications=[str(c).strip() for c in (raw.get("certifications") or []) if str(c).strip()],
+            skills=skills,
+            experiences=exps,
+            proper_nouns_whitelist=[
+                str(w).strip() for w in (raw.get("proper_nouns_whitelist") or []) if str(w).strip()
+            ],
+        )
+        prefs = raw.get("suggested_preferences") if isinstance(raw.get("suggested_preferences"), dict) else {}
+        return profile, prefs
+    except Exception:  # noqa: BLE001 — fallback cleanly to heuristic parser
+        return None
 
 
 def _build_starter_master_from_text(text: str, cfg: UserConfig, *, version_tag: str) -> MasterProfile:
@@ -764,10 +936,11 @@ def import_resume_artifact(
     filename: str = "resume.txt",
     content_text: str | None = None,
     content_base64: str | None = None,
+    auto_sync_profile: bool = True,
     db_path: Path | None = None,
     root: Path | None = None,
 ) -> dict[str, Any]:
-    """Import a user's resume (.pdf/.md/.txt/.json) and initialize MasterProfile cleanly in UI."""
+    """Import a user's resume (.pdf/.docx/.md/.txt/.html/.json), parse into MasterProfile, and optionally sync preferences."""
     resolved_root = (root or get_project_root()).resolve()
     resolved_db = (db_path or (resolved_root / "data" / "job_agent.db")).resolve()
     vault_dir = resolved_root / "vault"
@@ -780,7 +953,7 @@ def import_resume_artifact(
     else:
         raw_bytes = (content_text or "").encode("utf-8")
     if not raw_bytes:
-        raise ValueError("简历内容为空，请选择 PDF/TXT/MD/JSON 文件或粘贴简历正文。")
+        raise ValueError("简历内容为空，请选择 PDF/DOCX/TXT/MD/HTML/JSON 文件或粘贴简历正文。")
 
     saved_raw = vault_dir / f"uploaded_{safe_name}"
     saved_raw.write_bytes(raw_bytes)
@@ -789,6 +962,8 @@ def import_resume_artifact(
     db = Database(resolved_db)
     db.init_schema()
 
+    parsed_with_llm = False
+    suggested_prefs: dict[str, Any] = {}
     if suffix == ".json":
         profile = MasterProfile.model_validate(json.loads(raw_bytes.decode("utf-8")))
         qa_bank = QABank(version_tag=profile.version_tag, items=[])
@@ -796,11 +971,16 @@ def import_resume_artifact(
     else:
         extracted = _extract_resume_text(raw_bytes, suffix)
         if not extracted:
-            raise ValueError("未能从文件中提取文字，请尝试文本版 PDF 或直接粘贴简历文本。")
+            raise ValueError("未能从文件中提取文字，请尝试文本版 PDF/DOCX 或直接粘贴简历文本。")
         text_path = vault_dir / "resume_extracted_latest.txt"
         text_path.write_text(extracted, encoding="utf-8")
         stamp = datetime.now().strftime("ui-%Y%m%d-%H%M%S")
-        profile = _build_starter_master_from_text(extracted, cfg, version_tag=stamp)
+        llm_parsed = _parse_resume_with_llm(extracted, cfg, version_tag=stamp)
+        if llm_parsed is not None:
+            profile, suggested_prefs = llm_parsed
+            parsed_with_llm = True
+        else:
+            profile = _build_starter_master_from_text(extracted, cfg, version_tag=stamp)
         qa_bank = QABank(version_tag=stamp, items=[])
         extracted_chars = len(extracted)
 
@@ -810,12 +990,33 @@ def import_resume_artifact(
         qa_bank_json=qa_bank.model_dump_json(),
     )
 
+    synced_profile: dict[str, Any] = {}
     cfg_path = resolved_root / "config" / "user_config.yaml"
     if cfg_path.is_file():
         raw_cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
         if isinstance(raw_cfg, dict):
             prof_sec = dict(raw_cfg.get("profile") or {})
             prof_sec["resume_path"] = str(saved_raw)
+            if auto_sync_profile:
+                cand_major = str(suggested_prefs.get("major") or profile.education.major or "").strip()
+                if cand_major and cand_major not in {"未填写专业", ""}:
+                    prof_sec["major"] = cand_major
+                    synced_profile["major"] = cand_major
+                cand_grad = suggested_prefs.get("graduation_year") or profile.education.graduation_year
+                if cand_grad and 2020 <= int(cand_grad) <= 2035:
+                    prof_sec["graduation_year"] = int(cand_grad)
+                    synced_profile["graduation_year"] = int(cand_grad)
+                cand_deg = str(suggested_prefs.get("degree") or profile.education.degree or "").strip()
+                if cand_deg:
+                    prof_sec["degree"] = cand_deg
+                    synced_profile["degree"] = cand_deg
+                if profile.certifications:
+                    prof_sec["certifications"] = list(profile.certifications)
+                    synced_profile["certifications"] = list(profile.certifications)
+                roles = [str(r).strip() for r in (suggested_prefs.get("target_roles") or []) if str(r).strip()]
+                if roles:
+                    prof_sec["target_roles"] = roles
+                    synced_profile["target_roles"] = roles
             raw_cfg["profile"] = prof_sec
             cfg_path.write_text(yaml.safe_dump(raw_cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
 
@@ -825,5 +1026,12 @@ def import_resume_artifact(
         "version_tag": profile.version_tag,
         "saved_path": str(saved_raw),
         "bullets_count": len(profile.all_bullet_ids()),
+        "experiences_count": len(profile.experiences),
+        "skills_count": len(profile.skills),
+        "school": profile.education.school,
+        "major": profile.education.major,
+        "graduation_year": profile.education.graduation_year,
+        "parsed_with_llm": parsed_with_llm,
+        "synced_profile": synced_profile,
         "extracted_chars": extracted_chars,
     }

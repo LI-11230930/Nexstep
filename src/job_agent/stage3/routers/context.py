@@ -26,6 +26,7 @@ class ResumeImportRequest(BaseModel):
     filename: str = "resume.txt"
     content_text: str | None = None
     content_base64: str | None = None
+    auto_sync_profile: bool = True
 
 
 class ScheduleUpdateRequest(BaseModel):

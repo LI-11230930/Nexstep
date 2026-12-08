@@ -182,6 +182,7 @@ def build_system_relay_router(ctx: WorkbenchContext) -> APIRouter:
                 filename=req.filename,
                 content_text=req.content_text,
                 content_base64=req.content_base64,
+                auto_sync_profile=req.auto_sync_profile,
                 db_path=resolved_db,
                 root=root,
             )

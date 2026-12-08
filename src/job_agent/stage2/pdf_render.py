@@ -47,10 +47,10 @@ RESUME_TEMPLATES: list[dict[str, str]] = [
     },
     {
         "id": "editorial_academic",
-        "name": "学术极简（居中衬线）",
-        "tagline": "Harvard/RenderCV 居中衬线排版 × 极简细横线",
+        "name": "学术极简（正式衬线）",
+        "tagline": "Harvard/RenderCV 衬线排版 × 极简细横线 × 右上证件照",
         "best_for": "研究院、管理咨询、券商投行、高校教研、硕博申请及高专业壁垒岗位",
-        "style_note": "衬线字体 + 居中正式抬头 + 纯细横线章节分隔，无冗余色块，突出教育与深度经历",
+        "style_note": "衬线字体 + 正式抬头与右上证件照 + 纯细横线章节分隔，无冗余色块，突出教育与深度经历",
         "accent_hex": "#374151",
         "layout": "centered_serif_editorial",
     },
@@ -195,15 +195,15 @@ def _template_css_override(template_id: str) -> str:
 """
     if tid == "editorial_academic":
         return """
-  /* Template: editorial_academic (centered serif editorial) */
+  /* Template: editorial_academic (serif editorial with clean framed ID photo) */
   body { font-family: "Songti SC", "STSong", "SimSun", Georgia, "Times New Roman", serif !important; color: #1F2937 !important; }
   .top-stripe { display: none !important; }
-  .header { flex-direction: column !important; align-items: center !important; text-align: center !important; border-bottom: 1.5px solid #1F2937 !important; padding-bottom: 3.5mm !important; gap: 2mm !important; }
-  .header-left { display: flex !important; flex-direction: column !important; align-items: center !important; }
-  .name-row, .tags-row, .contact-grid { justify-content: center !important; }
-  .photo-box { display: none !important; }
-  .candidate-name { color: #111827 !important; font-weight: 700 !important; letter-spacing: 0.08em; }
-  .job-intent-badge { background: transparent !important; color: #374151 !important; border: none !important; font-weight: 600 !important; }
+  .header { flex-direction: row !important; justify-content: space-between !important; align-items: center !important; text-align: left !important; border-bottom: 1.5px solid #1F2937 !important; padding-bottom: 3.5mm !important; gap: 5mm !important; }
+  .header-left { display: flex !important; flex-direction: column !important; align-items: flex-start !important; }
+  .name-row, .tags-row, .contact-grid { justify-content: flex-start !important; }
+  .photo-box { display: block !important; border: 1px solid #CBD5E1 !important; border-radius: 2px !important; box-shadow: none !important; }
+  .candidate-name { color: #111827 !important; font-weight: 700 !important; letter-spacing: 0.06em; }
+  .job-intent-badge { background: transparent !important; color: #374151 !important; border: none !important; font-weight: 600 !important; padding-left: 0 !important; }
   .tag-pill { background: transparent !important; border-color: #D1D5DB !important; color: #374151 !important; border-radius: 2px !important; }
   .section-title { color: #111827 !important; letter-spacing: 0.06em; }
   .section-title .bar { display: none !important; }

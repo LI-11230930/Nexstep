@@ -14,6 +14,7 @@ import {
   type StudioTheme,
 } from '../lib/palettes'
 import { FilterRulesPanel } from './settings/FilterRulesPanel'
+import { MasterResumeUploadCard } from './settings/MasterResumeUploadCard'
 import { RelaySettingsPanel } from './settings/RelaySettingsPanel'
 import { AppearanceSettingsPanel } from './settings/AppearanceSettingsPanel'
 import { GeneralSettingsPanel } from './settings/GeneralSettingsPanel'
@@ -628,6 +629,14 @@ export function SettingsView({
                   />
                 </div>
               </div>
+
+              <MasterResumeUploadCard
+                master={data?.master}
+                onUploaded={async () => {
+                  await load()
+                }}
+                onToast={onToast}
+              />
             </div>
 
             <div className="border-t border-[var(--border-subtle)] pt-5">

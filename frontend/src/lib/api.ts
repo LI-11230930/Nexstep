@@ -293,8 +293,21 @@ export interface AppSettingsPayload {
   master?: {
     loaded: boolean
     version_tag: string | null
+    school?: string
+    major?: string
+    graduation_year?: number | null
     bullets?: number
     bullets_count?: number
+    experiences_count?: number
+    skills_count?: number
+    experiences_preview?: {
+      organization: string
+      role: string
+      period: string
+      category: string
+      bullet_count: number
+    }[]
+    updated_at?: string
     qa_count?: number
   }
 }
@@ -421,7 +434,19 @@ export const api = {
     }),
 
   triggerExpandOnly: () =>
-    requestJson<{ status: string }>('/api/stage5/expand-only', { method: 'POST' }),
+    requestJson<{
+      status: string
+      steps?: {
+        sync?: { sources?: Record<string, { inserted?: number; updated?: number }> }
+        edge_takeover?: {
+          active?: boolean
+          skipped?: boolean
+          reason?: string
+          inserted?: number
+          updated?: number
+        }
+      }
+    }>('/api/stage5/expand-only', { method: 'POST' }),
 
   triggerSyncAllSources: () =>
     requestJson<{
@@ -456,6 +481,32 @@ export const api = {
 
   saveSettings: (payload: Record<string, unknown>) =>
     requestJson<{ status: string; updated_env_keys?: string[] }>('/api/system/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  importResume: (payload: {
+    filename: string
+    content_text?: string
+    content_base64?: string
+    auto_sync_profile?: boolean
+  }) =>
+    requestJson<{
+      status: string
+      master_id: number
+      version_tag: string
+      saved_path: string
+      bullets_count: number
+      experiences_count?: number
+      skills_count?: number
+      school?: string
+      major?: string
+      graduation_year?: number
+      parsed_with_llm?: boolean
+      synced_profile?: Record<string, unknown>
+      extracted_chars?: number
+    }>('/api/system/import-resume', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
