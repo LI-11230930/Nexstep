@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import secrets
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -19,6 +20,38 @@ from .config import CloudRelayConfig, UserConfig, get_project_root
 
 if TYPE_CHECKING:
     from .db import Database
+
+_SYNC_STATE_LOCK = threading.Lock()
+_RELAY_SYNC_STATE: dict[str, Any] = {
+    "last_push_at": "",
+    "last_push_count": 0,
+    "last_pull_at": "",
+    "last_pull_applied": 0,
+    "last_error": "",
+}
+
+
+def get_relay_sync_state() -> dict[str, Any]:
+    """Return a snapshot of the latest in-process cloud relay sync timestamps and counts."""
+    with _SYNC_STATE_LOCK:
+        return dict(_RELAY_SYNC_STATE)
+
+
+def _record_relay_sync(
+    *,
+    kind: str,
+    count: int = 0,
+    error: str = "",
+) -> None:
+    now_iso = datetime.now(UTC).isoformat()
+    with _SYNC_STATE_LOCK:
+        if kind == "push":
+            _RELAY_SYNC_STATE["last_push_at"] = now_iso
+            _RELAY_SYNC_STATE["last_push_count"] = int(count)
+        elif kind == "pull":
+            _RELAY_SYNC_STATE["last_pull_at"] = now_iso
+            _RELAY_SYNC_STATE["last_pull_applied"] = int(count)
+        _RELAY_SYNC_STATE["last_error"] = str(error or "")
 
 
 def _derive_aes_key(secret: str) -> bytes:
@@ -466,6 +499,7 @@ def push_packages_to_relay(
             )
         else:
             push_res = client.push_batch(envelope)
+        _record_relay_sync(kind="push", count=len(items), error="")
         return {
             "status": "ok",
             "mode": client.mode,
@@ -479,6 +513,7 @@ def push_packages_to_relay(
             "push_result": push_res,
         }
     except (httpx.HTTPError, OSError, ValueError) as exc:
+        _record_relay_sync(kind="push", count=0, error=str(exc))
         if relay_cfg.auto_fallback_to_email:
             db.add_notification(
                 title="云端加密中转推送失败，已触发本地邮件兜底提醒",
@@ -528,6 +563,7 @@ def pull_and_apply_relay_actions(
     try:
         res = client.pull_actions(pairing_id)
     except (httpx.HTTPError, OSError, ValueError) as exc:
+        _record_relay_sync(kind="pull", count=0, error=str(exc))
         return {
             "status": "error",
             "mode": client.mode,
@@ -544,6 +580,7 @@ def pull_and_apply_relay_actions(
         raw_envelopes.append(res["envelope"])
 
     if not raw_envelopes:
+        _record_relay_sync(kind="pull", count=0, error="")
         return {
             "status": "empty",
             "mode": client.mode,
@@ -623,6 +660,11 @@ def pull_and_apply_relay_actions(
     status = "ok"
     if decrypt_errors and not applied:
         status = "decrypt_failed"
+    _record_relay_sync(
+        kind="pull",
+        count=len(applied),
+        error=decrypt_errors[0] if (decrypt_errors and not applied) else "",
+    )
 
     return {
         "status": status,
@@ -634,3 +676,22 @@ def pull_and_apply_relay_actions(
         "skipped": skipped,
         "decrypt_errors": decrypt_errors,
     }
+
+
+def run_background_relay_pull_once(
+    db: Database,
+    *,
+    project_root: Path | None = None,
+) -> dict[str, Any]:
+    """Silently pull mobile decisions once if cloud relay auto-sync is enabled and configured."""
+    from .config import load_user_config
+
+    cfg = load_user_config()
+    rc = cfg.cloud_relay
+    if not (rc.enabled and rc.auto_sync_enabled and rc.provider != "none" and rc.endpoint_url.strip()):
+        return {"status": "skipped"}
+    try:
+        return pull_and_apply_relay_actions(db, cfg, project_root=project_root)
+    except Exception as exc:  # noqa: BLE001 — background daemon must never crash the server
+        _record_relay_sync(kind="pull", count=0, error=str(exc))
+        return {"status": "error", "error": str(exc)}

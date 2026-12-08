@@ -436,7 +436,7 @@ def run_daily_cycle(
                 }
         steps["stage2"] = stage2_summary
 
-        if sync_relay and resolved_cfg.cloud_relay.enabled:
+        if sync_relay and resolved_cfg.cloud_relay.enabled and resolved_cfg.cloud_relay.auto_sync_enabled:
             from ..cloud_relay import pull_and_apply_relay_actions
 
             steps["relay_pull"] = pull_and_apply_relay_actions(db, resolved_cfg, project_root=root)
@@ -455,7 +455,7 @@ def run_daily_cycle(
             "packages_count": digest["packages_count"],
         }
 
-        if sync_relay and resolved_cfg.cloud_relay.enabled:
+        if sync_relay and resolved_cfg.cloud_relay.enabled and resolved_cfg.cloud_relay.auto_sync_enabled:
             from ..cloud_relay import push_packages_to_relay
 
             steps["relay_push"] = push_packages_to_relay(

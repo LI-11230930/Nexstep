@@ -75,7 +75,7 @@ def build_system_relay_router(ctx: WorkbenchContext) -> APIRouter:
 
     @router.get("/api/relay/status")
     def api_relay_status() -> dict[str, Any]:
-        from ...cloud_relay import build_relay_client
+        from ...cloud_relay import build_relay_client, get_relay_sync_state
 
         cur_cfg = load_user_config()
         client = build_relay_client(cur_cfg.cloud_relay, project_root=root)
@@ -84,6 +84,9 @@ def build_system_relay_router(ctx: WorkbenchContext) -> APIRouter:
             "enabled": cur_cfg.cloud_relay.enabled,
             "provider": cur_cfg.cloud_relay.provider,
             "fallback_to_email": cur_cfg.cloud_relay.auto_fallback_to_email,
+            "auto_sync_enabled": cur_cfg.cloud_relay.auto_sync_enabled,
+            "auto_pull_interval_minutes": cur_cfg.cloud_relay.auto_pull_interval_minutes,
+            "sync_state": get_relay_sync_state(),
             **client.health(),
         }
 
@@ -279,9 +282,23 @@ def build_system_relay_router(ctx: WorkbenchContext) -> APIRouter:
 
     @router.get("/api/notifications")
     def api_list_notifications(unread_only: bool = False, limit: int = 30) -> dict[str, Any]:
+        cur_cfg = load_user_config()
+        min_score = int(cur_cfg.scoring.min_score_for_package or 80)
+        try:
+            pending_high_score = len(
+                db.list_packages_for_review(
+                    decision_filter="pending",
+                    job_type_filter="all",
+                    min_score=min_score,
+                    limit=200,
+                )
+            )
+        except Exception:  # noqa: BLE001 — non-fatal metric
+            pending_high_score = 0
         return {
             "status": "ok",
             "unread_count": db.count_unread_notifications(),
+            "pending_high_score_count": pending_high_score,
             "items": db.list_notifications(unread_only=unread_only, limit=limit),
         }
 

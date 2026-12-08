@@ -178,6 +178,8 @@ export function SettingsView({
   const [relaySecretInput, setRelaySecretInput] = useState('')
   const [relayTtlDays, setRelayTtlDays] = useState(7)
   const [relayFallbackEmail, setRelayFallbackEmail] = useState(true)
+  const [relayAutoSync, setRelayAutoSync] = useState(true)
+  const [relayPullInterval, setRelayPullInterval] = useState(15)
   const [relayBusy, setRelayBusy] = useState<'push' | 'pull' | null>(null)
 
   const load = useCallback(async () => {
@@ -219,6 +221,8 @@ export function SettingsView({
       setRelayPairingId(res.cloud_relay?.pairing_id || '')
       setRelayTtlDays(Number(res.cloud_relay?.ttl_days ?? 7))
       setRelayFallbackEmail(res.cloud_relay?.auto_fallback_to_email !== false)
+      setRelayAutoSync(res.cloud_relay?.auto_sync_enabled !== false)
+      setRelayPullInterval(Number(res.cloud_relay?.auto_pull_interval_minutes ?? 15))
       setDirty(false)
       return res
     } catch (err) {
@@ -282,6 +286,8 @@ export function SettingsView({
           pairing_id: relayPairingId.trim(),
           ttl_days: relayTtlDays,
           auto_fallback_to_email: relayFallbackEmail,
+          auto_sync_enabled: relayAutoSync,
+          auto_pull_interval_minutes: relayPullInterval,
           ...(relaySecretInput.trim() ? { relay_secret: relaySecretInput.trim() } : {}),
         },
       }
@@ -798,6 +804,10 @@ export function SettingsView({
             setRelayTtlDays={setRelayTtlDays}
             relayFallbackEmail={relayFallbackEmail}
             setRelayFallbackEmail={setRelayFallbackEmail}
+            relayAutoSync={relayAutoSync}
+            setRelayAutoSync={setRelayAutoSync}
+            relayPullInterval={relayPullInterval}
+            setRelayPullInterval={setRelayPullInterval}
             relayBusy={relayBusy}
             setRelayBusy={setRelayBusy}
             dirty={dirty}

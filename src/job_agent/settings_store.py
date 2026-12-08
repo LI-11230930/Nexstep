@@ -410,6 +410,8 @@ def read_safe_app_settings(
             "relay_secret_masked": _mask_secret(relay_secret_raw),
             "ttl_days": cfg.cloud_relay.ttl_days,
             "auto_fallback_to_email": cfg.cloud_relay.auto_fallback_to_email,
+            "auto_sync_enabled": cfg.cloud_relay.auto_sync_enabled,
+            "auto_pull_interval_minutes": cfg.cloud_relay.auto_pull_interval_minutes,
         },
         "company_check": {
             "enabled": cfg.company_check.enabled,
@@ -622,6 +624,10 @@ def save_app_settings(
             sec["ttl_days"] = max(1, min(30, int(rin["ttl_days"])))
         if rin.get("auto_fallback_to_email") is not None:
             sec["auto_fallback_to_email"] = bool(rin["auto_fallback_to_email"])
+        if rin.get("auto_sync_enabled") is not None:
+            sec["auto_sync_enabled"] = bool(rin["auto_sync_enabled"])
+        if rin.get("auto_pull_interval_minutes") is not None:
+            sec["auto_pull_interval_minutes"] = max(5, min(120, int(rin["auto_pull_interval_minutes"])))
         sec["relay_secret_env"] = str(rin.get("relay_secret_env") or sec.get("relay_secret_env") or "CLOUD_RELAY_SECRET").strip()
 
         # Enforce globally unique pairing_id (account name) when remote cloud relay is enabled

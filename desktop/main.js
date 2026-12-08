@@ -56,10 +56,16 @@ const TRAY_ICON_DATA_URL =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAWElEQVR4nGNgoBAwMjAw/GfAAf7//8/AyMiIrh4kB5KDqsNmADaD0NWD5ZDVMxBpAH4NoGkAYjD8Jz8AkQ3C5QZiDAALW0hNMDKgI3oYQM2Q4Q4DAwC8+A4RxR93+wAAAABJRU5ErkJggg==';
 
 function loadAppIcon() {
-  const candidates = [
-    path.join(__dirname, 'assets', 'icon.png'),
-    path.join(__dirname, 'assets', 'icon.ico'),
-  ];
+  const candidates =
+    process.platform === 'win32'
+      ? [
+          path.join(__dirname, 'assets', 'icon.ico'),
+          path.join(__dirname, 'assets', 'icon.png'),
+        ]
+      : [
+          path.join(__dirname, 'assets', 'icon.png'),
+          path.join(__dirname, 'assets', 'icon.ico'),
+        ];
   for (const iconPath of candidates) {
     if (fs.existsSync(iconPath)) {
       const img = nativeImage.createFromPath(iconPath);
@@ -67,6 +73,77 @@ function loadAppIcon() {
     }
   }
   return nativeImage.createFromDataURL(TRAY_ICON_DATA_URL);
+}
+
+const BADGE_GLYPHS = {
+  '1': ['010', '110', '010', '010', '111'],
+  '2': ['111', '001', '111', '100', '111'],
+  '3': ['111', '001', '111', '001', '111'],
+  '4': ['101', '101', '111', '001', '001'],
+  '5': ['111', '100', '111', '001', '111'],
+  '6': ['111', '100', '111', '101', '111'],
+  '7': ['111', '001', '010', '010', '010'],
+  '8': ['111', '101', '111', '101', '111'],
+  '9': ['111', '101', '111', '001', '111'],
+  '+': ['000', '010', '111', '010', '000'],
+};
+
+let lastBadgeCount = -1;
+
+function createBadgeOverlayIcon(count) {
+  const size = 16;
+  const buf = Buffer.alloc(size * size * 4, 0);
+  const cx = 7.5;
+  const cy = 7.5;
+  const r = 7.2;
+  // Electron nativeImage.createFromBitmap expects BGRA on Windows
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      const dist = Math.hypot(x - cx, y - cy);
+      if (dist <= r) {
+        const idx = (y * size + x) * 4;
+        const alpha = dist > r - 1 ? Math.round(Math.max(0, r - dist) * 255) : 255;
+        // #E11D48 (rose-600) in BGRA
+        buf[idx] = 0x48;
+        buf[idx + 1] = 0x1d;
+        buf[idx + 2] = 0xe1;
+        buf[idx + 3] = alpha;
+      }
+    }
+  }
+  const ch = count > 9 ? '+' : String(Math.max(1, count));
+  const glyph = BADGE_GLYPHS[ch] || BADGE_GLYPHS['+'];
+  const ox = 6;
+  const oy = 5;
+  for (let gy = 0; gy < glyph.length; gy += 1) {
+    for (let gx = 0; gx < glyph[gy].length; gx += 1) {
+      if (glyph[gy][gx] === '1') {
+        const idx = ((oy + gy) * size + (ox + gx)) * 4;
+        buf[idx] = 0xff;
+        buf[idx + 1] = 0xff;
+        buf[idx + 2] = 0xff;
+        buf[idx + 3] = 0xff;
+      }
+    }
+  }
+  return nativeImage.createFromBitmap(buf, { width: size, height: size });
+}
+
+function updateTaskbarBadge(count) {
+  const safeCount = Math.max(0, Number(count) || 0);
+  if (safeCount === lastBadgeCount) return;
+  lastBadgeCount = safeCount;
+  if (process.platform === 'win32') {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (safeCount <= 0) {
+      mainWindow.setOverlayIcon(null, '');
+    } else {
+      const badgeImg = createBadgeOverlayIcon(safeCount);
+      mainWindow.setOverlayIcon(badgeImg, `${safeCount} 项待审高分岗位或未读提醒`);
+    }
+  } else if (typeof app.setBadgeCount === 'function') {
+    app.setBadgeCount(safeCount);
+  }
 }
 
 function resolveProjectRoot() {
@@ -544,6 +621,26 @@ function createTray() {
     { label: '偏好与账号设置', click: () => showWindow('/review#settings') },
     { label: '打开开发进度看板 (浏览器)', click: () => shell.openExternal(`${BASE_URL}/progress`) },
     { type: 'separator' },
+    {
+      label: '立即同步手机端审阅结果',
+      click: async () => {
+        try {
+          const res = await httpRequest(`${BASE_URL}/api/relay/pull`, 'POST', 8000);
+          const data = JSON.parse(res.body || '{}');
+          if (Notification.isSupported()) {
+            const body = data.error
+              ? `同步失败：${data.error}`
+              : Number(data.applied_count || 0) > 0
+                ? `已同步并应用 ${data.applied_count} 条手机端审阅结果`
+                : '当前暂无新的手机端审阅结果';
+            new Notification({ title: 'Nexstep 云端中继同步', body }).show();
+          }
+          await pollNotifications();
+        } catch {
+          // non-fatal
+        }
+      },
+    },
     { label: '启动带插件采集浏览器 (9222)', click: () => launchCollectorBrowser() },
     {
       label: '检查 GitHub Releases 新版',
@@ -584,8 +681,14 @@ async function pollNotifications() {
     if (res.status < 200 || res.status >= 300) return;
     const data = JSON.parse(res.body || '{}');
     const unread = Number(data.unread_count || 0);
+    const pendingHigh = Number(data.pending_high_score_count || 0);
+    const badgeCount = pendingHigh > 0 ? pendingHigh : unread;
+    updateTaskbarBadge(badgeCount);
     if (tray) {
-      tray.setToolTip(unread > 0 ? `Nexstep（${unread} 条新求职提醒）` : '下一站 · Nexstep 求职智能体');
+      const parts = [];
+      if (pendingHigh > 0) parts.push(`${pendingHigh} 份高分待审`);
+      if (unread > 0) parts.push(`${unread} 条未读提醒`);
+      tray.setToolTip(parts.length > 0 ? `Nexstep（${parts.join(' · ')}）` : '下一站 · Nexstep 求职智能体');
     }
     const items = Array.isArray(data.items) ? data.items : [];
     syncOptimisticCache();

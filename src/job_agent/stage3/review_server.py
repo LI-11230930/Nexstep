@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import os
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -63,7 +67,30 @@ def create_review_app(
         logo_cache_dir=resolved_db.parent / "logo_cache",
     )
 
-    app = FastAPI(title="Nexstep Workbench API", version="1.0.0")
+    @contextlib.asynccontextmanager
+    async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        task: asyncio.Task[None] | None = None
+        if not os.getenv("PYTEST_CURRENT_TEST"):
+            from ..cloud_relay import run_background_relay_pull_once
+
+            async def _auto_pull_loop() -> None:
+                await asyncio.sleep(12)
+                while True:
+                    await asyncio.to_thread(run_background_relay_pull_once, db, project_root=root)
+                    cur = load_user_config().cloud_relay
+                    interval_sec = max(5, min(120, int(cur.auto_pull_interval_minutes or 15))) * 60
+                    await asyncio.sleep(interval_sec)
+
+            task = asyncio.create_task(_auto_pull_loop())
+        try:
+            yield
+        finally:
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+
+    app = FastAPI(title="Nexstep Workbench API", version="1.2.0", lifespan=_lifespan)
     install_local_security(app)
 
     @app.get("/health")

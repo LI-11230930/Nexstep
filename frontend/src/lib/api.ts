@@ -285,6 +285,8 @@ export interface AppSettingsPayload {
     pairing_id: string
     ttl_days: number
     auto_fallback_to_email: boolean
+    auto_sync_enabled?: boolean
+    auto_pull_interval_minutes?: number
     relay_secret_set: boolean
     relay_secret_masked: string
   }
@@ -475,6 +477,25 @@ export const api = {
     requestJson<{ status: string; message?: string; error?: string }>('/api/system/launch-browser', {
       method: 'POST',
     }),
+
+  fetchRelayStatus: () =>
+    requestJson<{
+      status: string
+      enabled: boolean
+      provider: string
+      auto_sync_enabled?: boolean
+      auto_pull_interval_minutes?: number
+      sync_state?: {
+        last_push_at: string
+        last_push_count: number
+        last_pull_at: string
+        last_pull_applied: number
+        last_error: string
+      }
+      mode?: string
+      configured?: boolean
+      note?: string
+    }>('/api/relay/status'),
 
   pushRelay: (limit = 20) =>
     requestJson<{ status: string; pushed_count?: number; mode?: string; error?: string }>(

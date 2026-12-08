@@ -170,6 +170,8 @@ class CloudRelayConfig(BaseModel):
     relay_secret_env: str = "CLOUD_RELAY_SECRET"
     ttl_days: int = Field(default=7, ge=1, le=30)
     auto_fallback_to_email: bool = True
+    auto_sync_enabled: bool = True
+    auto_pull_interval_minutes: int = Field(default=15, ge=5, le=120)
 
 
 class CompanyCheckConfig(BaseModel):
