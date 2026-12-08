@@ -90,7 +90,7 @@ def create_review_app(
                 with contextlib.suppress(asyncio.CancelledError):
                     await task
 
-    app = FastAPI(title="Nexstep Workbench API", version="1.2.0", lifespan=_lifespan)
+    app = FastAPI(title="Nexstep Workbench API", version="1.3.0", lifespan=_lifespan)
     install_local_security(app)
 
     @app.get("/health")

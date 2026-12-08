@@ -40,9 +40,9 @@ def test_version_alignment_and_release_workflow_contracts() -> None:
         (root / "extensions" / "job_auto_collector" / "manifest.json").read_text(encoding="utf-8")
     )
 
-    assert pkg_version == "1.0.0"
-    assert py_ver == "1.0.0"
-    assert desktop_pkg["version"] == "1.0.0"
+    assert pkg_version == "1.3.0"
+    assert py_ver == "1.3.0"
+    assert desktop_pkg["version"] == "1.3.0"
     assert ext_manifest["version"] == "1.3.0"
 
     workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")

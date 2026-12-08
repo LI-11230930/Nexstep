@@ -307,6 +307,11 @@ export interface AppSettingsPayload {
       category: string
       bullet_count: number
     }[]
+    uploaded_docs?: {
+      filename: string
+      size_bytes: number
+      updated_at: string
+    }[]
     updated_at?: string
     qa_count?: number
   }
@@ -510,6 +515,35 @@ export const api = {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
+    }),
+
+  importResumeBatch: (payload: {
+    files: { filename: string; content_text?: string; content_base64?: string }[]
+    auto_sync_profile?: boolean
+  }) =>
+    requestJson<{
+      status: string
+      imported_count: number
+      imported_files: string[]
+      bullets_count?: number
+      experiences_count?: number
+      parsed_with_llm?: boolean
+      uploaded_docs?: { filename: string; size_bytes: number; updated_at: string }[]
+    }>('/api/system/import-resume-batch', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  deleteMasterDoc: (filename: string) =>
+    requestJson<{
+      status: string
+      deleted_filename: string
+      rebuilt?: boolean
+      bullets_count?: number
+      uploaded_docs?: { filename: string; size_bytes: number; updated_at: string }[]
+    }>(`/api/system/master-docs/${encodeURIComponent(filename)}`, {
+      method: 'DELETE',
     }),
 
   testLlm: () =>

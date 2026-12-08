@@ -1,3 +1,3 @@
-"""Job-auto core package."""
+"""Nexstep core package."""
 
-__version__ = "1.0.0"
+__version__ = "1.3.0"

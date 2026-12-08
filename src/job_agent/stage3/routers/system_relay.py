@@ -13,13 +13,16 @@ from ...launcher import bootstrap_workspace, collect_system_status
 from ...notifications import dispatch_notification
 from ...settings_store import (
     configure_daily_email_schedule,
+    delete_uploaded_master_doc,
     import_resume_artifact,
+    import_resume_batch,
     read_safe_app_settings,
     save_app_settings,
 )
 from .context import (
     CompanyVerifyRequest,
     MarkNotificationsReadRequest,
+    ResumeBatchImportRequest,
     ResumeImportRequest,
     ScheduleUpdateRequest,
     WorkbenchContext,
@@ -186,6 +189,31 @@ def build_system_relay_router(ctx: WorkbenchContext) -> APIRouter:
                 db_path=resolved_db,
                 root=root,
             )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.post("/api/system/import-resume-batch")
+    def api_import_resume_batch(req: ResumeBatchImportRequest) -> dict[str, Any]:
+        try:
+            return import_resume_batch(
+                files=[f.model_dump() for f in req.files],
+                auto_sync_profile=req.auto_sync_profile,
+                db_path=resolved_db,
+                root=root,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.delete("/api/system/master-docs/{filename}")
+    def api_delete_master_doc(filename: str) -> dict[str, Any]:
+        try:
+            return delete_uploaded_master_doc(
+                filename=filename,
+                db_path=resolved_db,
+                root=root,
+            )
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 

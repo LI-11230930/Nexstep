@@ -1,11 +1,11 @@
 <div align="center">
-  <img src="desktop/assets/icon.png" alt="Job-auto App Icon" width="128" height="128" />
-  <h1>Job-auto · Local-First AI Job Search Desktop App</h1>
+  <img src="desktop/assets/icon.png" alt="Nexstep App Icon" width="128" height="128" />
+  <h1>Nexstep · Local-First AI Job Search Desktop App</h1>
   <p>
     <strong>100% Local Privacy · Fact-Checked Tailored Resumes · One-Page PDF per Role · Zero-Knowledge E2EE Mobile Review</strong>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v1.8.0-7c3aed?style=flat-square" alt="Version v1.8.0" />
+    <img src="https://img.shields.io/badge/Version-v1.3.0-121317?style=flat-square" alt="Version v1.3.0" />
     <img src="https://img.shields.io/badge/Desktop-Electron%20%2B%20FastAPI-2e1065?style=flat-square" alt="Electron + FastAPI" />
     <img src="https://img.shields.io/badge/Python-3.12%2B-3776ab?style=flat-square" alt="Python 3.12+" />
     <img src="https://img.shields.io/badge/E2EE-AES--256--GCM-0f766e?style=flat-square" alt="AES-256-GCM" />
@@ -18,7 +18,7 @@
 
 ---
 
-**Job-auto** is a standalone **Windows Desktop Application** built for campus recruiting and internship applications. It brings **job collection -> AI fit scoring -> single-page tailored resume PDF generation -> human-in-the-loop review -> application Kanban & deadline calendar -> browser autofill assistance** into one responsive, low-distraction workbench while staying strictly **Local-First**: your master resume profile, API keys, SQLite database, and generated PDFs never leave your machine, with zero third-party analytics or telemetry.
+**Nexstep** is a standalone **Windows Desktop Application** built for campus recruiting and internship applications. It brings **job collection -> AI fit scoring -> single-page tailored resume PDF generation -> human-in-the-loop review -> application Kanban & deadline calendar -> browser autofill assistance** into one responsive, low-distraction workbench while staying strictly **Local-First**: your master resume profile, API keys, SQLite database, and generated PDFs never leave your machine, with zero third-party analytics or telemetry.
 
 ## Table of Contents
 

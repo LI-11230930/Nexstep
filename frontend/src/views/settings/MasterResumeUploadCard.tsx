@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { ChevronDown, ChevronUp, FileUp, Sparkles, Upload } from 'lucide-react'
+import { ChevronDown, ChevronUp, FileText, FileUp, Sparkles, Trash2, Upload } from 'lucide-react'
 import { api, type AppSettingsPayload } from '../../lib/api'
 import { Badge } from '../../components/ui/Badge'
 import { Button } from '../../components/ui/Button'
@@ -16,59 +16,82 @@ const CAT_LABELS: Record<string, string> = {
   training: '实训/校园',
 }
 
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+}
+
 export function MasterResumeUploadCard({ master, onUploaded, onToast }: MasterResumeUploadCardProps) {
   const fileRef = useRef<HTMLInputElement | null>(null)
   const [autoSyncProfile, setAutoSyncProfile] = useState(true)
   const [pasteMode, setPasteMode] = useState(false)
   const [pasteText, setPasteText] = useState('')
   const [uploading, setUploading] = useState(false)
+  const [deletingName, setDeletingName] = useState<string | null>(null)
   const [showPreview, setShowPreview] = useState(false)
 
-  const handleFileChange = async (file: File | null) => {
-    if (!file) return
+  const handleFilesChange = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return
     setUploading(true)
     try {
-      const lower = file.name.toLowerCase()
-      const isBinary = lower.endsWith('.pdf') || lower.endsWith('.docx')
-      let payload: {
-        filename: string
-        content_text?: string
-        content_base64?: string
-        auto_sync_profile: boolean
-      }
-      if (isBinary) {
-        const buf = await file.arrayBuffer()
-        const bytes = new Uint8Array(buf)
-        let binary = ''
-        for (let i = 0; i < bytes.length; i += 1) {
-          binary += String.fromCharCode(bytes[i])
-        }
-        payload = {
-          filename: file.name,
-          content_base64: btoa(binary),
-          auto_sync_profile: autoSyncProfile,
-        }
-      } else {
-        const text = await file.text()
-        payload = {
-          filename: file.name,
-          content_text: text,
-          auto_sync_profile: autoSyncProfile,
+      const encoded: { filename: string; content_text?: string; content_base64?: string }[] = []
+      for (const file of Array.from(fileList)) {
+        const lower = file.name.toLowerCase()
+        const isBinary = lower.endsWith('.pdf') || lower.endsWith('.docx')
+        if (isBinary) {
+          const buf = await file.arrayBuffer()
+          const bytes = new Uint8Array(buf)
+          let binary = ''
+          for (let i = 0; i < bytes.length; i += 1) {
+            binary += String.fromCharCode(bytes[i])
+          }
+          encoded.push({
+            filename: file.name,
+            content_base64: btoa(binary),
+          })
+        } else {
+          const text = await file.text()
+          encoded.push({
+            filename: file.name,
+            content_text: text,
+          })
         }
       }
-      const res = await api.importResume(payload)
+      const res = await api.importResumeBatch({
+        files: encoded,
+        auto_sync_profile: autoSyncProfile,
+      })
       const modeLabel = res.parsed_with_llm ? 'AI 深度解析' : '结构化提取'
       const expText = res.experiences_count ? `${res.experiences_count} 段经历、` : ''
       onToast(
-        `简历母版已更新（${modeLabel}：${expText}${res.bullets_count} 条要点）`,
+        `已批量导入 ${res.imported_count} 份文件（${modeLabel}：${expText}${res.bullets_count ?? 0} 条要点）`,
         'ok',
       )
       await onUploaded()
     } catch (err) {
-      onToast(err instanceof Error ? err.message : '简历母版上传解析失败', 'error')
+      onToast(err instanceof Error ? err.message : '简历母版批量上传解析失败', 'error')
     } finally {
       setUploading(false)
       if (fileRef.current) fileRef.current.value = ''
+    }
+  }
+
+  const handleDeleteDoc = async (filename: string) => {
+    setDeletingName(filename)
+    try {
+      const res = await api.deleteMasterDoc(filename)
+      onToast(
+        res.rebuilt
+          ? `已删除「${filename}」并重新整合剩余简历母版`
+          : `已删除「${filename}」`,
+        'ok',
+      )
+      await onUploaded()
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '删除文件失败', 'error')
+    } finally {
+      setDeletingName(null)
     }
   }
 
@@ -80,14 +103,13 @@ export function MasterResumeUploadCard({ master, onUploaded, onToast }: MasterRe
     }
     setUploading(true)
     try {
-      const res = await api.importResume({
-        filename: 'pasted_master_resume.txt',
-        content_text: clean,
+      const res = await api.importResumeBatch({
+        files: [{ filename: 'pasted_master_resume.txt', content_text: clean }],
         auto_sync_profile: autoSyncProfile,
       })
       const modeLabel = res.parsed_with_llm ? 'AI 深度解析' : '结构化提取'
       onToast(
-        `简历母版已更新（${modeLabel}：${res.experiences_count ?? 0} 段经历、${res.bullets_count} 条要点）`,
+        `简历母版已更新（${modeLabel}：${res.experiences_count ?? 0} 段经历、${res.bullets_count ?? 0} 条要点）`,
         'ok',
       )
       setPasteText('')
@@ -101,6 +123,7 @@ export function MasterResumeUploadCard({ master, onUploaded, onToast }: MasterRe
   }
 
   const experiences = master?.experiences_preview || []
+  const uploadedDocs = master?.uploaded_docs || []
 
   return (
     <div className="rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface-1)] p-4 space-y-3">
@@ -116,7 +139,7 @@ export function MasterResumeUploadCard({ master, onUploaded, onToast }: MasterRe
             </Badge>
           </div>
           <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--text-secondary)]">
-            大模型打分与定制简历的全部事实依据（教育背景、实习、个人项目与技能）均来源于此母版。项目或经历更新后，重新上传最新版简历（支持 PDF / Word .docx / Markdown / TXT / HTML / JSON）即可同步刷新。
+            大模型打分与定制简历的全部事实依据均来源于此母版。支持一次批量上传多份 PDF / Word (.docx) / Markdown / TXT / HTML / JSON（如主简历 + 项目作品集 + 证书材料），系统会自动融合解析，并支持随时删除已导入文件。
           </p>
         </div>
 
@@ -124,9 +147,10 @@ export function MasterResumeUploadCard({ master, onUploaded, onToast }: MasterRe
           <input
             ref={fileRef}
             type="file"
+            multiple
             accept=".pdf,.docx,.md,.txt,.html,.htm,.json"
             className="hidden"
-            onChange={(e) => void handleFileChange(e.target.files?.[0] ?? null)}
+            onChange={(e) => void handleFilesChange(e.target.files)}
           />
           <Button
             variant="signal"
@@ -135,7 +159,7 @@ export function MasterResumeUploadCard({ master, onUploaded, onToast }: MasterRe
             onClick={() => fileRef.current?.click()}
           >
             <Upload className="h-3.5 w-3.5" />
-            {uploading ? '解析入库中...' : '上传新版简历文件'}
+            {uploading ? '批量解析入库中...' : '批量上传简历 / PDF'}
           </Button>
           <Button
             variant="outline"
@@ -149,7 +173,41 @@ export function MasterResumeUploadCard({ master, onUploaded, onToast }: MasterRe
         </div>
       </div>
 
-      {/* Current Master Status & Auto-Sync Toggle */}
+      {/* Uploaded Files List with Delete Action */}
+      {uploadedDocs.length > 0 && (
+        <div className="space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+          <div className="flex items-center justify-between text-[11px] font-semibold text-[var(--text-muted)]">
+            <span>已导入的母版源文件（{uploadedDocs.length} 份）</span>
+            <span>删除文件后会自动从剩余文件重新整合母版</span>
+          </div>
+          {uploadedDocs.map((doc) => (
+            <div
+              key={doc.filename}
+              className="flex items-center justify-between gap-2 rounded-lg bg-[var(--bg-surface-1)] px-3 py-1.5 text-[11.5px]"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent)]" />
+                <span className="truncate font-medium text-[var(--text-primary)]">{doc.filename}</span>
+                <span className="shrink-0 font-mono-num text-[10.5px] text-[var(--text-muted)]">
+                  {formatFileSize(doc.size_bytes)}
+                </span>
+              </div>
+              <Button
+                variant="ghost"
+                size="xs"
+                disabled={deletingName !== null || uploading}
+                onClick={() => void handleDeleteDoc(doc.filename)}
+                className="text-[var(--rose)] hover:bg-[var(--rose-soft)]"
+              >
+                <Trash2 className="h-3 w-3" />
+                {deletingName === doc.filename ? '删除中...' : '删除'}
+              </Button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Current Master Status & Preview Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3.5 py-2.5 text-[11.5px]">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[var(--text-secondary)]">
           {master?.loaded ? (
@@ -164,7 +222,7 @@ export function MasterResumeUploadCard({ master, onUploaded, onToast }: MasterRe
               )}
             </>
           ) : (
-            <span className="text-[var(--amber)]">尚未上传个人简历母版，建议立即上传 PDF 或 Word 简历。</span>
+            <span className="text-[var(--amber)]">尚未上传个人简历母版，建议立即批量上传 PDF 或 Word 简历。</span>
           )}
         </div>
         {experiences.length > 0 && (

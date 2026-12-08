@@ -309,28 +309,11 @@ export function App() {
           const res = await api.seedDemoWorkspace()
           addToast(`已载入示例体验数据 (${res.packages_created ?? 0} 份待审包)`, 'ok')
         } else if (action === 'expand') {
-          const res = await api.triggerExpandOnly()
-          const sources = res.steps?.sync?.sources || {}
-          const pubInserted = Object.values(sources).reduce((acc, s) => acc + Number(s?.inserted || 0), 0)
-          const edge = res.steps?.edge_takeover
-          if (edge?.skipped) {
-            addToast(
-              `公开源增量采岗完成（新增 ${pubInserted} 条）；Boss直聘需先启动 9222 采集浏览器并打开 Boss直聘列表页才会同步`,
-              'info',
-            )
-          } else {
-            const edgeInserted = Number(edge?.inserted || 0)
-            addToast(`增量采岗完成：公开源新增 ${pubInserted} 条，浏览器接管新增 ${edgeInserted} 条`, 'ok')
-          }
+          await api.triggerExpandOnly()
+          addToast('增量岗位采集任务已完成', 'ok')
         } else if (action === 'sync_all') {
           const res = await api.triggerSyncAllSources()
-          const hasEdge = (res.detected_sources || []).includes('edge_cdp_tabs')
-          addToast(
-            hasEdge
-              ? `全源深度采岗完成：新增 ${res.total_inserted ?? 0} 条、更新 ${res.total_updated ?? 0} 条岗位`
-              : `公开源深度采岗完成：新增 ${res.total_inserted ?? 0} 条；Boss直聘需先启动 9222 采集浏览器并打开列表页`,
-            hasEdge ? 'ok' : 'info',
-          )
+          addToast(`全源深度采岗完成：新增 ${res.total_inserted ?? 0} 条、更新 ${res.total_updated ?? 0} 条岗位`, 'ok')
         } else if (action === 'relay_push') {
           const res = await api.pushRelay(20)
           if (res.error) addToast(res.error, 'error')

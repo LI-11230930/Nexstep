@@ -335,8 +335,11 @@ def read_safe_app_settings(
                     "experiences_count": len(experiences_preview),
                     "skills_count": skills_count,
                     "experiences_preview": experiences_preview,
+                    "uploaded_docs": list_uploaded_master_docs(resolved_root),
                     "updated_at": row["created_at"],
                 }
+    if "uploaded_docs" not in master_summary:
+        master_summary["uploaded_docs"] = list_uploaded_master_docs(resolved_root)
 
     from .filters import REFERENCE_FILTER_TEMPLATES
 
@@ -1033,5 +1036,254 @@ def import_resume_artifact(
         "graduation_year": profile.education.graduation_year,
         "parsed_with_llm": parsed_with_llm,
         "synced_profile": synced_profile,
+        "uploaded_docs": list_uploaded_master_docs(resolved_root),
         "extracted_chars": extracted_chars,
+    }
+
+
+_MASTER_DOC_EXTS = {".pdf", ".docx", ".md", ".txt", ".html", ".htm", ".json"}
+
+
+def _master_docs_dir(root: Path) -> Path:
+    return root / "vault" / "master_docs"
+
+
+def list_uploaded_master_docs(root: Path | None = None) -> list[dict[str, Any]]:
+    """List uploaded Master Resume source files stored in vault/master_docs (and legacy vault/uploaded_*)."""
+    resolved_root = (root or get_project_root()).resolve()
+    items: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    docs_dir = _master_docs_dir(resolved_root)
+    if docs_dir.is_dir():
+        for p in docs_dir.iterdir():
+            if p.is_file() and p.suffix.lower() in _MASTER_DOC_EXTS:
+                stat = p.stat()
+                items.append(
+                    {
+                        "filename": p.name,
+                        "size_bytes": int(stat.st_size),
+                        "updated_at": datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds"),
+                    }
+                )
+                seen.add(p.name)
+
+    vault_dir = resolved_root / "vault"
+    if vault_dir.is_dir():
+        for p in vault_dir.iterdir():
+            if (
+                p.is_file()
+                and p.name.startswith("uploaded_")
+                and p.suffix.lower() in _MASTER_DOC_EXTS
+                and p.name not in seen
+            ):
+                stat = p.stat()
+                items.append(
+                    {
+                        "filename": p.name,
+                        "size_bytes": int(stat.st_size),
+                        "updated_at": datetime.fromtimestamp(stat.st_mtime).isoformat(timespec="seconds"),
+                    }
+                )
+                seen.add(p.name)
+
+    items.sort(key=lambda x: x["updated_at"], reverse=True)
+    return items
+
+
+def _rebuild_master_from_docs(
+    *,
+    resolved_root: Path,
+    resolved_db: Path,
+    auto_sync_profile: bool = True,
+) -> dict[str, Any]:
+    """Re-extract text across all stored master docs and update SQLite MasterProfile."""
+    docs = list_uploaded_master_docs(resolved_root)
+    if not docs:
+        return {"rebuilt": False, "uploaded_docs": []}
+
+    docs_dir = _master_docs_dir(resolved_root)
+    vault_dir = resolved_root / "vault"
+    cfg = _load_root_config(resolved_root)
+    db = Database(resolved_db)
+    db.init_schema()
+
+    chunks: list[str] = []
+    json_profile: MasterProfile | None = None
+    for item in docs:
+        fname = item["filename"]
+        fpath = docs_dir / fname
+        if not fpath.is_file():
+            fpath = vault_dir / fname
+        if not fpath.is_file():
+            continue
+        raw = fpath.read_bytes()
+        suf = fpath.suffix.lower()
+        if suf == ".json":
+            try:
+                json_profile = MasterProfile.model_validate(json.loads(raw.decode("utf-8")))
+            except Exception:  # noqa: BLE001 — fallback to text
+                chunks.append(f"=== {fname} ===\n{raw.decode('utf-8', errors='ignore')}")
+        else:
+            txt = _extract_resume_text(raw, suf)
+            if txt:
+                chunks.append(f"=== {fname} ===\n{txt}")
+
+    combined = "\n\n".join(chunks).strip()
+    parsed_with_llm = False
+    suggested_prefs: dict[str, Any] = {}
+    stamp = datetime.now().strftime("ui-%Y%m%d-%H%M%S")
+
+    if combined:
+        (vault_dir / "resume_extracted_latest.txt").write_text(combined, encoding="utf-8")
+        llm_parsed = _parse_resume_with_llm(combined, cfg, version_tag=stamp)
+        if llm_parsed is not None:
+            profile, suggested_prefs = llm_parsed
+            parsed_with_llm = True
+        else:
+            profile = _build_starter_master_from_text(combined, cfg, version_tag=stamp)
+    elif json_profile is not None:
+        profile = json_profile
+    else:
+        raise ValueError("已上传的文件中未能提取有效文字，请确认 PDF 为可复制文本版。")
+
+    qa_bank = QABank(version_tag=profile.version_tag, items=[])
+    master_id = db.upsert_master_version(
+        version_tag=profile.version_tag,
+        profile_json=profile.model_dump_json(),
+        qa_bank_json=qa_bank.model_dump_json(),
+    )
+
+    synced_profile: dict[str, Any] = {}
+    cfg_path = resolved_root / "config" / "user_config.yaml"
+    if cfg_path.is_file():
+        raw_cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8")) or {}
+        if isinstance(raw_cfg, dict):
+            prof_sec = dict(raw_cfg.get("profile") or {})
+            if auto_sync_profile:
+                cand_major = str(suggested_prefs.get("major") or profile.education.major or "").strip()
+                if cand_major and cand_major not in {"未填写专业", ""}:
+                    prof_sec["major"] = cand_major
+                    synced_profile["major"] = cand_major
+                cand_grad = suggested_prefs.get("graduation_year") or profile.education.graduation_year
+                if cand_grad and 2020 <= int(cand_grad) <= 2035:
+                    prof_sec["graduation_year"] = int(cand_grad)
+                    synced_profile["graduation_year"] = int(cand_grad)
+                cand_deg = str(suggested_prefs.get("degree") or profile.education.degree or "").strip()
+                if cand_deg:
+                    prof_sec["degree"] = cand_deg
+                    synced_profile["degree"] = cand_deg
+                if profile.certifications:
+                    prof_sec["certifications"] = list(profile.certifications)
+                    synced_profile["certifications"] = list(profile.certifications)
+                roles = [str(r).strip() for r in (suggested_prefs.get("target_roles") or []) if str(r).strip()]
+                if roles:
+                    prof_sec["target_roles"] = roles
+                    synced_profile["target_roles"] = roles
+            raw_cfg["profile"] = prof_sec
+            cfg_path.write_text(yaml.safe_dump(raw_cfg, allow_unicode=True, sort_keys=False), encoding="utf-8")
+
+    return {
+        "rebuilt": True,
+        "master_id": master_id,
+        "version_tag": profile.version_tag,
+        "bullets_count": len(profile.all_bullet_ids()),
+        "experiences_count": len(profile.experiences),
+        "skills_count": len(profile.skills),
+        "school": profile.education.school,
+        "major": profile.education.major,
+        "graduation_year": profile.education.graduation_year,
+        "parsed_with_llm": parsed_with_llm,
+        "synced_profile": synced_profile,
+        "uploaded_docs": docs,
+        "extracted_chars": len(combined),
+    }
+
+
+def import_resume_batch(
+    *,
+    files: list[dict[str, Any]],
+    auto_sync_profile: bool = True,
+    db_path: Path | None = None,
+    root: Path | None = None,
+) -> dict[str, Any]:
+    """Batch-import multiple PDF/DOCX/MD/TXT/HTML/JSON resume files into vault/master_docs and rebuild MasterProfile."""
+    if not files:
+        raise ValueError("请至少选择 1 份简历文件进行导入。")
+
+    resolved_root = (root or get_project_root()).resolve()
+    resolved_db = (db_path or (resolved_root / "data" / "job_agent.db")).resolve()
+    docs_dir = _master_docs_dir(resolved_root)
+    docs_dir.mkdir(parents=True, exist_ok=True)
+
+    saved_names: list[str] = []
+    for entry in files:
+        raw_name = str(entry.get("filename") or "resume.pdf").strip()
+        safe_name = Path(raw_name).name
+        if not safe_name or safe_name in {".", ".."}:
+            continue
+        suffix = Path(safe_name).suffix.lower() or ".txt"
+        if suffix not in _MASTER_DOC_EXTS:
+            raise ValueError(f"不支持的文件格式：{safe_name}")
+        b64 = entry.get("content_base64")
+        txt = entry.get("content_text")
+        raw_bytes = base64.b64decode(str(b64).encode("ascii")) if b64 else str(txt or "").encode("utf-8")
+        if not raw_bytes:
+            continue
+        (docs_dir / safe_name).write_bytes(raw_bytes)
+        saved_names.append(safe_name)
+
+    if not saved_names:
+        raise ValueError("所选文件内容均为空，未能导入。")
+
+    rebuilt = _rebuild_master_from_docs(
+        resolved_root=resolved_root,
+        resolved_db=resolved_db,
+        auto_sync_profile=auto_sync_profile,
+    )
+    return {
+        "status": "ok",
+        "imported_count": len(saved_names),
+        "imported_files": saved_names,
+        **rebuilt,
+    }
+
+
+def delete_uploaded_master_doc(
+    *,
+    filename: str,
+    db_path: Path | None = None,
+    root: Path | None = None,
+) -> dict[str, Any]:
+    """Delete a previously imported Master Resume file and rebuild MasterProfile from remaining docs if any."""
+    safe_name = Path(str(filename or "").strip()).name
+    if not safe_name or safe_name != str(filename or "").strip() or safe_name in {".", ".."}:
+        raise ValueError("无效的文件名")
+
+    resolved_root = (root or get_project_root()).resolve()
+    resolved_db = (db_path or (resolved_root / "data" / "job_agent.db")).resolve()
+
+    candidates = [_master_docs_dir(resolved_root) / safe_name]
+    if safe_name.startswith("uploaded_"):
+        candidates.append(resolved_root / "vault" / safe_name)
+
+    deleted = False
+    for target in candidates:
+        if target.is_file():
+            target.unlink()
+            deleted = True
+            break
+
+    if not deleted:
+        raise FileNotFoundError(f"未找到已导入的简历文件：{safe_name}")
+
+    rebuilt = _rebuild_master_from_docs(
+        resolved_root=resolved_root,
+        resolved_db=resolved_db,
+        auto_sync_profile=False,
+    )
+    return {
+        "status": "ok",
+        "deleted_filename": safe_name,
+        **rebuilt,
     }

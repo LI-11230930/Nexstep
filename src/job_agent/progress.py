@@ -183,12 +183,12 @@ def default_progress_spec() -> dict[str, Any]:
     """Return current structured project roadmap synced with job_agent_plan_v2.2."""
     today = datetime.now().strftime("%Y-%m-%d %H:%M")
     return {
-        "project_name": "Job-auto · 智能求职桌面工作台",
-        "subtitle": "Local-First 多源采集、AI 匹配、单页定制简历 PDF 与端到端加密中转工作台",
+        "project_name": "Nexstep · 智能求职桌面工作台",
+        "subtitle": "Local-First 多源采集、AI 匹配、单页定制简历 PDF、企业邮箱直投与端到端加密中转工作台（V1.3）",
         "reviewed_on": today,
         "current_stage": "stage11",
-        "position": "Stage 0–11 核心采集、AI 匹配、定制单页 PDF、企业背调、云端零知识加密中转与桌面工作台均已交付并通过全量验证。",
-        "next_goal": "持续优化前端交互性能、本地接口安全加固与工程化自动化测试。",
+        "position": "Nexstep V1.0–V1.3 全部核心闭环已交付：多源采集与推文 AI 拆岗、个人简历母版批量导入解析、4 套含证件照单页 PDF 模板、3 秒撤销与月度投递日历、HR 邮箱安全直投、云端零知识自动同步与扫码配对、任务栏角标与大字模式均已通过全量验证。",
+        "next_goal": "基于真实投递反馈持续微调匹配权重、扩展更多校招直投渠道与移动端审阅体验。",
         "stages": [
             {
                 "id": "phase0",
@@ -687,7 +687,7 @@ def render_progress_html(payload: dict[str, Any]) -> str:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none'">
-<title>{payload.get('project_name', 'Job-auto')} · 推进监控台</title>
+<title>{payload.get('project_name', 'Nexstep')} · 推进监控台</title>
 <style>
 :root{{
   --bg:#f4f6f5; --paper:#ffffff; --ink:#1d343b; --muted:#63767c;

@@ -29,6 +29,11 @@ class ResumeImportRequest(BaseModel):
     auto_sync_profile: bool = True
 
 
+class ResumeBatchImportRequest(BaseModel):
+    files: list[ResumeImportRequest] = Field(default_factory=list)
+    auto_sync_profile: bool = True
+
+
 class ScheduleUpdateRequest(BaseModel):
     enabled: bool = True
     send_time: str = "16:00"

@@ -107,3 +107,38 @@ def test_notifications_includes_pending_high_score_count(tmp_path: Path) -> None
     assert resp.status_code == 200
     data = resp.json()
     assert data["pending_high_score_count"] >= 1
+
+
+def test_batch_resume_import_delete_and_academic_photo(tmp_path: Path) -> None:
+    from job_agent.settings_store import delete_uploaded_master_doc, import_resume_batch
+    from job_agent.stage2.pdf_render import _template_css_override
+
+    # 1. Academic minimal template must keep personal ID photo visible
+    css = _template_css_override("editorial_academic")
+    assert ".photo-box { display: none" not in css
+    assert ".photo-box { display: block" in css
+
+    # 2. Batch import multiple resume files and delete one cleanly
+    db_path = tmp_path / "data" / "job_agent.db"
+    res = import_resume_batch(
+        files=[
+            {"filename": "resume_main.txt", "content_text": "西南科技大学 会计学 2027届\n负责 Nexstep 智能求职桌面应用研发与架构设计"},
+            {"filename": "project_portfolio.md", "content_text": "Nexstep V1.3 端到端加密云中继与单页定制简历引擎开发"},
+        ],
+        auto_sync_profile=False,
+        db_path=db_path,
+        root=tmp_path,
+    )
+    assert res["status"] == "ok"
+    assert res["imported_count"] == 2
+    assert len(res["uploaded_docs"]) == 2
+
+    del_res = delete_uploaded_master_doc(
+        filename="project_portfolio.md",
+        db_path=db_path,
+        root=tmp_path,
+    )
+    assert del_res["status"] == "ok"
+    assert del_res["rebuilt"] is True
+    assert len(del_res["uploaded_docs"]) == 1
+    assert del_res["uploaded_docs"][0]["filename"] == "resume_main.txt"

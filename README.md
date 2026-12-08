@@ -1,11 +1,11 @@
 <div align="center">
-  <img src="desktop/assets/icon.png" alt="Job-auto App Icon" width="128" height="128" />
+  <img src="desktop/assets/icon.png" alt="Nexstep App Icon" width="128" height="128" />
   <h1>Nexstep · 本地优先的智能求职桌面助手 App</h1>
   <p>
     <strong>100% 本地隐私优先 · 零幻觉事实核验 · 一岗一页定制简历 · 端到端加密云中转手机审阅</strong>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v1.0.0-121317?style=flat-square" alt="Version v1.0.0" />
+    <img src="https://img.shields.io/badge/Version-v1.3.0-121317?style=flat-square" alt="Version v1.3.0" />
     <img src="https://img.shields.io/badge/Desktop-Electron%20%2B%20FastAPI-2e1065?style=flat-square" alt="Electron + FastAPI" />
     <img src="https://img.shields.io/badge/Python-3.12%2B-3776ab?style=flat-square" alt="Python 3.12+" />
     <img src="https://img.shields.io/badge/E2EE-AES--256--GCM-0f766e?style=flat-square" alt="AES-256-GCM" />
