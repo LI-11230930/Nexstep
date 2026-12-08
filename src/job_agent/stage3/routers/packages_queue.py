@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse
 
 from ...config import load_user_config
 from ...db import normalize_job_type_filter
-from .context import ApplicationStatusRequest, DecisionRequest, WorkbenchContext
+from .context import ApplicationStatusRequest, DecisionRequest, EmailSendRequest, WorkbenchContext
 
 
 def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
@@ -175,6 +175,86 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"status": "ok", **result}
+
+    @router.post("/api/packages/{package_id}/undo-decision")
+    def api_undo_decision(package_id: int) -> dict[str, Any]:
+        return db.undo_decision(package_id)
+
+    @router.get("/api/packages/{package_id}/email-preview")
+    def api_email_preview(package_id: int) -> dict[str, Any]:
+        from ...stage4.email_apply import preview_email_application
+
+        cur_cfg = load_user_config()
+        try:
+            return preview_email_application(db, cur_cfg, package_id, project_root=ctx.root)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    @router.post("/api/packages/{package_id}/email-send")
+    def api_email_send(package_id: int, req: EmailSendRequest) -> dict[str, Any]:
+        from ...stage4.email_apply import send_email_application
+
+        cur_cfg = load_user_config()
+        try:
+            return send_email_application(
+                db,
+                cur_cfg,
+                package_id=package_id,
+                to_email=req.to_email,
+                subject=req.subject,
+                body=req.body,
+                test_mode=req.test_mode,
+                project_root=ctx.root,
+            )
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except OSError as exc:
+            raise HTTPException(status_code=502, detail=f"SMTP 发送失败：{exc}") from exc
+
+    @router.get("/api/autofill/quick-fields")
+    def api_autofill_quick_fields() -> dict[str, Any]:
+        """Return compact quick-copy fields from Master + local Vault for one-click clipboard copy."""
+        from ...stage4.delivery import _load_runtime_secrets
+
+        cur_cfg = load_user_config()
+        master_rec = db.get_latest_master_version()
+        secrets_map = _load_runtime_secrets(ctx.root / "vault")
+        fields: list[dict[str, str]] = []
+        prof: dict[str, Any] = {}
+        qa_bank: dict[str, Any] = {}
+        if master_rec:
+            try:
+                prof = json.loads(master_rec.get("profile_json") or "{}")
+                qa_bank = json.loads(master_rec.get("qa_bank_json") or "{}")
+            except json.JSONDecodeError:
+                pass
+        basic = prof.get("basic") or {}
+        edus = prof.get("education") or []
+        edu0 = edus[0] if (isinstance(edus, list) and edus) else {}
+
+        def _add(key: str, label: str, val: Any) -> None:
+            txt = str(val or "").strip()
+            if txt:
+                fields.append({"key": key, "label": label, "value": txt})
+
+        _add("name", "姓名", basic.get("name") or secrets_map.get("name"))
+        _add("phone", "手机", basic.get("phone") or secrets_map.get("phone"))
+        _add("email", "邮箱", basic.get("email") or secrets_map.get("email") or cur_cfg.notifications.email_to)
+        _add("school", "院校", edu0.get("school"))
+        _add("major", "专业", edu0.get("major") or cur_cfg.profile.major)
+        _add("graduation", "毕业届别", f"{edu0.get('graduation_year') or cur_cfg.profile.graduation_year}届")
+        _add("degree", "学历", edu0.get("degree"))
+        qa_items = qa_bank.get("items") or []
+        if isinstance(qa_items, list):
+            for qi in qa_items:
+                q_txt = str((qi or {}).get("question") or "")
+                a_txt = str((qi or {}).get("answer") or "").strip()
+                if a_txt and ("自我" in q_txt or "优势" in q_txt or "评价" in q_txt):
+                    _add("self_intro", "自我评价", a_txt)
+                    break
+        return {"status": "ok", "fields": fields}
 
     @router.get("/api/applications")
     def api_list_applications(

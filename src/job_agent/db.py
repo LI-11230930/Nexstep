@@ -880,6 +880,45 @@ class Database:
             "application_id": application_id,
         }
 
+    def undo_decision(self, package_id: int) -> dict[str, Any]:
+        """Undo the most recent human decision for package_id without deleting submitted applications."""
+        with self.connect() as conn:
+            latest = conn.execute(
+                """
+                SELECT id, job_id, decision
+                FROM decisions
+                WHERE package_id = ?
+                ORDER BY id DESC
+                LIMIT 1
+                """,
+                (package_id,),
+            ).fetchone()
+            if latest is None:
+                return {"status": "noop", "package_id": package_id, "undone_decision": None}
+
+            conn.execute("DELETE FROM decisions WHERE id = ?", (int(latest["id"]),))
+            removed_draft_app = False
+            if str(latest["decision"]) == "approve":
+                app_row = conn.execute(
+                    """
+                    SELECT id, status FROM applications
+                    WHERE package_id = ?
+                    ORDER BY id DESC LIMIT 1
+                    """,
+                    (package_id,),
+                ).fetchone()
+                if app_row is not None and str(app_row["status"] or "") == "待提交":
+                    conn.execute("DELETE FROM applications WHERE id = ?", (int(app_row["id"]),))
+                    removed_draft_app = True
+
+        return {
+            "status": "ok",
+            "package_id": package_id,
+            "job_id": int(latest["job_id"]),
+            "undone_decision": str(latest["decision"]),
+            "removed_draft_application": removed_draft_app,
+        }
+
     def list_applications(
         self,
         *,

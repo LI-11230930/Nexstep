@@ -25,8 +25,11 @@ import { MICRO_SPRING, MORPH_SPRING } from './lib/motion'
 import {
   PALETTE_OPTIONS,
   deriveSyncSplashTheme,
+  loadFontScale,
   loadSplashThemeConfig,
   saveAndSyncSplashTheme,
+  saveFontScale,
+  type StudioFontScale,
   type StudioPalette,
   type StudioTheme,
 } from './lib/palettes'
@@ -117,6 +120,7 @@ export function App() {
     }
     return 'cobalt'
   })
+  const [fontScale, setFontScale] = useState<StudioFontScale>(() => loadFontScale())
 
   const [stage, setStage] = useState<AppStage>(() => {
     if (parseTabFromHash()) return 'dashboard'
@@ -160,14 +164,20 @@ export function App() {
     localStorage.setItem(PALETTE_STORAGE_KEY, next)
   }, [])
 
+  const handleFontScaleChange = useCallback((next: StudioFontScale) => {
+    setFontScale(next)
+    saveFontScale(next)
+  }, [])
+
   useEffect(() => {
     document.documentElement.dataset.theme = theme
     document.documentElement.dataset.palette = palette
+    document.documentElement.dataset.fontScale = fontScale
     const currentSplash = loadSplashThemeConfig(theme, palette)
     if (currentSplash.mode === 'sync') {
       saveAndSyncSplashTheme(deriveSyncSplashTheme(theme, palette))
     }
-  }, [theme, palette])
+  }, [fontScale, theme, palette])
 
   const syncHubMetrics = useCallback(async () => {
     const [pkgRes, dashRes, appRes, notifRes, setRes] = await Promise.allSettled([
@@ -650,19 +660,47 @@ export function App() {
                       transition={MORPH_SPRING}
                       className="flex h-full flex-col gap-3"
                     >
-                      <div className="mx-auto flex w-full max-w-[900px] flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-5 py-3">
+                      <div className="mx-auto flex w-full max-w-[1040px] flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-5 py-3">
                         <div className="min-w-0">
                           <div className="text-[13.5px] font-bold text-[var(--text-primary)]">
-                            欢迎来到「下一站」 · 首次运行请先配置模型与筛选偏好
+                            欢迎来到「下一站 · Nexstep」 · 首次运行请先配置模型、字号与筛选偏好
                           </div>
                           <p className="mt-0.5 text-[11.5px] text-[var(--text-secondary)]">
                             配置完成后点击右侧按钮进入「空间总览星盘」，后续启动将直接呈现星盘主页。
                           </p>
                         </div>
-                        <GlowButton tone="primary" size="sm" onClick={openHub}>
-                          配置好了，进入主星盘
-                          <ArrowRight className="h-3.5 w-3.5" />
-                        </GlowButton>
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <div className="inline-flex items-center rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5 text-[11.5px]">
+                            <button
+                              type="button"
+                              onClick={() => handleFontScaleChange('normal')}
+                              className={cn(
+                                'cursor-pointer rounded-full px-2.5 py-1 font-medium transition-colors',
+                                fontScale === 'normal'
+                                  ? 'bg-[var(--accent)] text-white'
+                                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                              )}
+                            >
+                              标准字号
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleFontScaleChange('large')}
+                              className={cn(
+                                'cursor-pointer rounded-full px-2.5 py-1 font-medium transition-colors',
+                                fontScale === 'large'
+                                  ? 'bg-[var(--accent)] text-white'
+                                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]',
+                              )}
+                            >
+                              舒心大字
+                            </button>
+                          </div>
+                          <GlowButton tone="primary" size="sm" onClick={openHub}>
+                            配置好了，进入主星盘
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </GlowButton>
+                        </div>
                       </div>
                       <div className="min-h-0 flex-1">
                         <Suspense fallback={<ViewLoadingFallback />}>
@@ -672,6 +710,8 @@ export function App() {
                             onThemeChange={handleThemeChange}
                             palette={palette}
                             onPaletteChange={handlePaletteChange}
+                            fontScale={fontScale}
+                            onFontScaleChange={handleFontScaleChange}
                             onOpenOnboarding={() => setStage('onboarding_settings')}
                             onResetClosePref={() => void handleResetClosePref()}
                             onSettingsUpdated={(next) => {
@@ -767,6 +807,8 @@ export function App() {
                             onThemeChange={handleThemeChange}
                             palette={palette}
                             onPaletteChange={handlePaletteChange}
+                            fontScale={fontScale}
+                            onFontScaleChange={handleFontScaleChange}
                             onOpenOnboarding={() => setStage('onboarding_settings')}
                             onResetClosePref={() => void handleResetClosePref()}
                             onSettingsUpdated={(next) => {

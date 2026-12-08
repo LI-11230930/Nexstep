@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Search, ShieldCheck, Trash2, RefreshCw, ExternalLink, BarChart3, ChevronDown, ChevronUp, Radar } from 'lucide-react'
+import { Search, ShieldCheck, Trash2, RefreshCw, ExternalLink, BarChart3, ChevronDown, ChevronUp, Radar, FilePlus2 } from 'lucide-react'
 import { graphic, type EChartsCoreOption } from 'echarts/core'
 import { api, type DashboardJobItem, type JobsDashboardResponse } from '../lib/api'
 import { cn, formatShortDate } from '../lib/utils'
@@ -8,6 +8,7 @@ import { Button } from '../components/ui/Button'
 import { CompanyAvatar } from '../components/ui/CompanyAvatar'
 import { EChartBox } from '../components/ui/EChartBox'
 import { SegmentedControl } from '../components/ui/SegmentedControl'
+import { ManualIngestModal } from '../components/ManualIngestModal'
 import type { StudioTheme } from '../App'
 
 interface DataDashboardViewProps {
@@ -28,6 +29,7 @@ export function DataDashboardView({ onToast, theme }: DataDashboardViewProps) {
   const [data, setData] = useState<JobsDashboardResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [busyAction, setBusyAction] = useState<string | null>(null)
+  const [ingestOpen, setIngestOpen] = useState(false)
 
   const [source, setSource] = useState('all')
   const [jobType, setJobType] = useState<'all' | '校招' | '实习'>('all')
@@ -253,6 +255,10 @@ export function DataDashboardView({ onToast, theme }: DataDashboardViewProps) {
             >
               <Radar className={cn('h-3.5 w-3.5', busyAction === 'sync_all' && 'animate-spin')} />
               {busyAction === 'sync_all' ? '全源采岗中...' : '全源深度采岗'}
+            </Button>
+            <Button variant="outline" size="xs" onClick={() => setIngestOpen(true)}>
+              <FilePlus2 className="h-3.5 w-3.5 text-[var(--accent)]" />
+              粘贴推文 / 录岗
             </Button>
             <Button variant="secondary" size="xs" onClick={() => void loadData()}>
               <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
@@ -605,6 +611,12 @@ export function DataDashboardView({ onToast, theme }: DataDashboardViewProps) {
           )}
         </aside>
       </section>
+      <ManualIngestModal
+        open={ingestOpen}
+        onClose={() => setIngestOpen(false)}
+        onImported={() => void loadData()}
+        onToast={onToast}
+      />
     </div>
   )
 }

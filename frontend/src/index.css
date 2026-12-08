@@ -1,5 +1,13 @@
 @import "tailwindcss";
 
+/* Optional Care / Large-Text Mode (default OFF; isolated from A4 .resume-page PDF canvas) */
+html[data-font-scale="large"] {
+  font-size: 116%;
+}
+html[data-font-scale="large"] .resume-page {
+  font-size: 11px;
+}
+
 /* === Default Polarity: Light & Dark Spatial Tokens === */
 :root,
 :root[data-theme="light"] {

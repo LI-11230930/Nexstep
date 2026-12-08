@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import heapq
 import json
+import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
 from ...config import load_user_config
-from .context import WorkbenchContext
+from .context import ImportParsedJobsRequest, ParseJobsTextRequest, WorkbenchContext
 
 
 def build_data_dashboard_router(ctx: WorkbenchContext) -> APIRouter:
@@ -630,5 +631,89 @@ def build_data_dashboard_router(ctx: WorkbenchContext) -> APIRouter:
             "jobs": filtered_items,
         }
 
+    @router.post("/api/jobs/parse-text")
+    def api_parse_jobs_text(req: ParseJobsTextRequest) -> dict[str, Any]:
+        """Parse pasted recruitment digest or single JD into previewable structured job items."""
+        from ...llm.factory import build_llm_provider
+        from ...sources.manual_ingest import split_summary_post
+
+        raw_text = req.raw_text.strip()
+        if not raw_text:
+            raise HTTPException(status_code=400, detail="请先粘贴招聘推文或 JD 文本。")
+
+        cur_cfg = load_user_config()
+        try:
+            llm = build_llm_provider(cur_cfg, project_root=ctx.root)
+            parsed = split_summary_post(
+                raw_text=raw_text,
+                llm=llm,
+                prompts_root=ctx.root / "prompts",
+            )
+            return {"status": "ok", "parser": "llm", "jobs": parsed}
+        except (ValueError, RuntimeError, OSError, LookupError) as exc:
+            # Graceful heuristic fallback when LLM key is unconfigured or offline
+            fallback_jobs: list[dict[str, Any]] = []
+            email_match = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", raw_text)
+            url_match = re.search(r"https?://[^\s<>\"']+", raw_text)
+            lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
+            first_line = lines[0] if lines else "手工导入岗位"
+            parts = re.split(r"[-—·|：:]+", first_line, maxsplit=1)
+            comp = parts[0].strip()[:40] if len(parts) == 2 else "待补充公司"
+            title = parts[1].strip()[:60] if len(parts) == 2 else first_line[:60]
+            fallback_jobs.append(
+                {
+                    "company": comp,
+                    "title": title,
+                    "cities": [],
+                    "job_type": "实习" if "实习" in raw_text[:120] else "校招",
+                    "url": url_match.group(0) if url_match else "",
+                    "email": email_match.group(0) if email_match else "",
+                    "deadline": "",
+                    "jd_text": raw_text,
+                }
+            )
+            return {
+                "status": "ok",
+                "parser": "fallback",
+                "notice": f"AI 模型暂不可用（{exc}），已按单条结构预填，请核对公司与岗位名后入库。",
+                "jobs": fallback_jobs,
+            }
+
+    @router.post("/api/jobs/import-parsed")
+    def api_import_parsed_jobs(req: ImportParsedJobsRequest) -> dict[str, Any]:
+        """Deduplicate and upsert user-confirmed parsed jobs into SQLite."""
+        from ...sources.manual_ingest import build_manual_job
+
+        if not req.jobs:
+            raise HTTPException(status_code=400, detail="请至少勾选一条有效岗位再入库。")
+        records: list[dict[str, Any]] = []
+        for row in req.jobs:
+            comp = str(row.get("company") or "").strip()
+            title = str(row.get("title") or "").strip()
+            if not comp or not title:
+                continue
+            cities_val = row.get("cities")
+            if isinstance(cities_val, list):
+                cities_arg: list[str] | str = [str(c).strip() for c in cities_val if str(c).strip()]
+            else:
+                cities_arg = str(cities_val or "")
+            records.append(
+                build_manual_job(
+                    company=comp,
+                    title=title,
+                    jd_text=str(row.get("jd_text") or ""),
+                    cities=cities_arg,
+                    job_type=str(row.get("job_type") or "校招"),
+                    url=str(row.get("url") or ""),
+                    email=str(row.get("email") or ""),
+                    deadline=str(row.get("deadline") or ""),
+                    industry=str(row.get("industry") or ""),
+                )
+            )
+        if not records:
+            raise HTTPException(status_code=400, detail="所选岗位缺少公司名或岗位名称。")
+        stats = db.upsert_jobs(records)
+        dash_cache.clear()
+        return {"status": "ok", "total": len(records), **stats}
 
     return router

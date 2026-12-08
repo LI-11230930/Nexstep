@@ -9,6 +9,7 @@ import {
   loadSplashThemeConfig,
   saveAndSyncSplashTheme,
   type SplashThemeConfig,
+  type StudioFontScale,
   type StudioPalette,
   type StudioTheme,
 } from '../lib/palettes'
@@ -24,6 +25,8 @@ interface SettingsViewProps {
   onThemeChange: (next: StudioTheme) => void
   palette?: StudioPalette
   onPaletteChange?: (next: StudioPalette) => void
+  fontScale?: StudioFontScale
+  onFontScaleChange?: (next: StudioFontScale) => void
   onOpenOnboarding?: () => void
   onResetClosePref?: () => void
   onSettingsUpdated?: (next: AppSettingsPayload) => void
@@ -115,6 +118,8 @@ export function SettingsView({
   onThemeChange,
   palette = 'cobalt',
   onPaletteChange,
+  fontScale = 'normal',
+  onFontScaleChange,
   onOpenOnboarding,
   onResetClosePref,
   onSettingsUpdated,
@@ -809,6 +814,8 @@ export function SettingsView({
             onThemeChange={onThemeChange}
             palette={palette}
             onPaletteChange={onPaletteChange}
+            fontScale={fontScale}
+            onFontScaleChange={onFontScaleChange}
             splashCfg={splashCfg}
             updateSplashCfg={updateSplashCfg}
           />

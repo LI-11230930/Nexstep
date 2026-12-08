@@ -4,6 +4,7 @@ import {
   SPLASH_CUSTOM_PRESETS,
   deriveSyncSplashTheme,
   type SplashThemeConfig,
+  type StudioFontScale,
   type StudioPalette,
   type StudioTheme,
 } from '../../lib/palettes'
@@ -14,6 +15,8 @@ interface AppearanceSettingsPanelProps {
   onThemeChange: (next: StudioTheme) => void
   palette: StudioPalette
   onPaletteChange?: (next: StudioPalette) => void
+  fontScale?: StudioFontScale
+  onFontScaleChange?: (next: StudioFontScale) => void
   splashCfg: SplashThemeConfig
   updateSplashCfg: (next: SplashThemeConfig, toastText?: string) => void
 }
@@ -23,6 +26,8 @@ export function AppearanceSettingsPanel({
   onThemeChange,
   palette,
   onPaletteChange,
+  fontScale = 'normal',
+  onFontScaleChange,
   splashCfg,
   updateSplashCfg,
 }: AppearanceSettingsPanelProps) {
@@ -108,6 +113,48 @@ export function AppearanceSettingsPanel({
                     {dots.map((hex, idx) => (
                       <span key={idx} className="h-3 w-3 rounded-full ring-1 ring-black/10" style={{ backgroundColor: hex }} />
                     ))}
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+
+      {onFontScaleChange && (
+        <div className="space-y-2.5">
+          <div>
+            <h3 className="text-[13px] font-semibold text-[var(--text-primary)]">界面字号与阅读关怀（可选）</h3>
+            <p className="mt-0.5 text-[11.5px] text-[var(--text-secondary)]">
+              默认采用标准紧凑字号；开启「舒心大字」可放大全局界面文字，不影响 A4 简历 PDF 导出排版尺寸
+            </p>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {(
+              [
+                ['normal', '标准视图（默认 100%）', '信息密度均衡，适合常规桌面浏览'],
+                ['large', '舒心大字模式（116%）', '全局字号适度放大，长时间审阅更护眼'],
+              ] as const
+            ).map(([id, label, desc]) => {
+              const active = fontScale === id
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => onFontScaleChange(id)}
+                  className={cn(
+                    'flex cursor-pointer items-center justify-between rounded-2xl border px-4 py-3 text-left transition-colors',
+                    active
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] ring-1 ring-[var(--accent)]/30'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface-1)] hover:border-[var(--border-strong)]',
+                  )}
+                >
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[13px] font-semibold text-[var(--text-primary)]">{label}</span>
+                      {active && <CheckCircle2 className="h-3.5 w-3.5 text-[var(--accent)]" />}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">{desc}</p>
                   </div>
                 </button>
               )

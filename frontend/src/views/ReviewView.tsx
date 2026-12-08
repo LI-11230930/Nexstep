@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Check,
   Clock,
@@ -8,6 +8,7 @@ import {
   ShieldAlert,
   Copy,
   SlidersHorizontal,
+  Undo2,
 } from 'lucide-react'
 import { api, type PackageSummary } from '../lib/api'
 import { matchesShortcut, useShortcuts } from '../lib/shortcuts'
@@ -53,6 +54,8 @@ export function ReviewView({
     { id: string; name: string; tagline: string; best_for: string; style_note: string; accent_hex: string }[]
   >([])
   const [activeTemplate, setActiveTemplate] = useState<string | undefined>(undefined)
+  const [undoBanner, setUndoBanner] = useState<{ packageId: number; company: string; label: string } | null>(null)
+  const undoTimerRef = useRef<number | null>(null)
   const { shortcuts } = useShortcuts()
 
   useEffect(() => {
@@ -125,6 +128,11 @@ export function ReviewView({
         await api.submitDecision(activePkg.package_id, act)
         const label = act === 'approve' ? '已加入投递队列' : act === 'later' ? '已标记稍后查看' : '已跳过该岗位'
         onToast(`${activePkg.company} · ${label}`, act === 'approve' ? 'ok' : 'info')
+        if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current)
+        setUndoBanner({ packageId: activePkg.package_id, company: activePkg.company, label })
+        undoTimerRef.current = window.setTimeout(() => {
+          setUndoBanner(null)
+        }, 3500)
         await loadList()
         onCountsChange?.()
       } catch (err) {
@@ -135,6 +143,28 @@ export function ReviewView({
     },
     [activePkg, deciding, loadList, onCountsChange, onToast],
   )
+
+  const handleUndoDecision = useCallback(async () => {
+    if (!undoBanner) return
+    const targetId = undoBanner.packageId
+    if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current)
+    setUndoBanner(null)
+    try {
+      await api.undoDecision(targetId)
+      onToast(`已撤销「${undoBanner.company}」的审批决定`, 'info')
+      await loadList()
+      setSelectedId(targetId)
+      onCountsChange?.()
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '撤销失败', 'error')
+    }
+  }, [loadList, onCountsChange, onToast, undoBanner])
+
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current)
+    }
+  }, [])
 
   const handleVerifyCompany = useCallback(async () => {
     if (!activePkg || verifyingCompany) return
@@ -197,7 +227,22 @@ export function ReviewView({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3.5 overflow-hidden">
+    <div className="relative flex h-full min-h-0 flex-col gap-3.5 overflow-hidden">
+      {undoBanner && (
+        <div className="fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full border border-[var(--accent-border)] bg-[var(--bg-surface)] px-4 py-2 text-[12.5px] shadow-2xl backdrop-blur-xl">
+          <span className="text-[var(--text-primary)]">
+            {undoBanner.company} · {undoBanner.label}
+          </span>
+          <button
+            type="button"
+            onClick={() => void handleUndoDecision()}
+            className="inline-flex cursor-pointer items-center gap-1 rounded-full bg-[var(--accent)] px-3 py-1 text-[11.5px] font-semibold text-white hover:opacity-90"
+          >
+            <Undo2 className="h-3 w-3" />
+            3 秒撤销
+          </button>
+        </div>
+      )}
       {/* Main Curated Lightbox Stage: Floating A4 Canvas + Transparent AI Lens */}
       <div className="reveal-block grid flex-1 min-h-0 grid-cols-1 gap-4 lg:grid-cols-[1fr_420px]">
         {/* Left: Curated A4 PDF Lightbox */}

@@ -1,5 +1,24 @@
 export type StudioTheme = 'light' | 'dark'
 export type StudioPalette = 'cobalt' | 'emerald' | 'amber' | 'graphite'
+export type StudioFontScale = 'normal' | 'large'
+
+export const FONT_SCALE_STORAGE_KEY = 'nexstep_font_scale'
+
+export function loadFontScale(): StudioFontScale {
+  try {
+    return localStorage.getItem(FONT_SCALE_STORAGE_KEY) === 'large' ? 'large' : 'normal'
+  } catch {
+    return 'normal'
+  }
+}
+
+export function saveFontScale(scale: StudioFontScale): void {
+  try {
+    localStorage.setItem(FONT_SCALE_STORAGE_KEY, scale)
+  } catch {
+    // ignore storage errors
+  }
+}
 
 export interface PaletteMeta {
   id: StudioPalette

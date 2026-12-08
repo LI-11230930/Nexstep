@@ -42,6 +42,22 @@ class CompanyVerifyRequest(BaseModel):
     force: bool = False
 
 
+class EmailSendRequest(BaseModel):
+    to_email: str = ""
+    subject: str = Field(..., min_length=1, max_length=200)
+    body: str = Field(..., min_length=1, max_length=10000)
+    test_mode: bool = True
+
+
+class ParseJobsTextRequest(BaseModel):
+    raw_text: str = Field(..., min_length=4, max_length=60000)
+    mode: str = Field(default="split", pattern="^(auto|single|split)$")
+
+
+class ImportParsedJobsRequest(BaseModel):
+    jobs: list[dict[str, Any]] = Field(default_factory=list)
+
+
 @dataclass
 class WorkbenchContext:
     root: Path

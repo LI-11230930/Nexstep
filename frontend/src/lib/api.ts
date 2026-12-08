@@ -649,6 +649,95 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     }),
+
+  undoDecision: (packageId: number) =>
+    requestJson<{
+      status: string
+      package_id: number
+      undone_decision: string | null
+      removed_draft_application?: boolean
+    }>(`/api/packages/${packageId}/undo-decision`, { method: 'POST' }),
+
+  fetchEmailPreview: (packageId: number) =>
+    requestJson<{
+      status: string
+      package_id: number
+      company: string
+      title: string
+      to_email: string
+      subject: string
+      body: string
+      attachment_exists: boolean
+      attachment_name: string
+      smtp_ready: boolean
+      missing_smtp_env: string[]
+      self_email: string
+      self_test_passed: boolean
+      already_sent_via_email: boolean
+    }>(`/api/packages/${packageId}/email-preview`),
+
+  sendEmailApplication: (
+    packageId: number,
+    payload: { to_email: string; subject: string; body: string; test_mode: boolean },
+  ) =>
+    requestJson<{
+      status: string
+      test_mode: boolean
+      recipient?: string
+      recipient_domain?: string
+      attachment_name?: string
+      application_status?: string
+      self_test_passed?: boolean
+    }>(`/api/packages/${packageId}/email-send`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }),
+
+  fetchQuickCopyFields: () =>
+    requestJson<{
+      status: string
+      fields: { key: string; label: string; value: string }[]
+    }>('/api/autofill/quick-fields'),
+
+  parseJobsText: (rawText: string, mode: 'auto' | 'single' | 'split' = 'split') =>
+    requestJson<{
+      status: string
+      parser: 'llm' | 'fallback'
+      notice?: string
+      jobs: {
+        company: string
+        title: string
+        cities: string[]
+        job_type: string
+        url?: string
+        email?: string
+        deadline?: string
+        jd_text: string
+      }[]
+    }>('/api/jobs/parse-text', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ raw_text: rawText, mode }),
+    }),
+
+  importParsedJobs: (
+    jobs: {
+      company: string
+      title: string
+      cities: string[] | string
+      job_type: string
+      url?: string
+      email?: string
+      deadline?: string
+      jd_text: string
+    }[],
+  ) =>
+    requestJson<{ status: string; total: number; inserted: number; updated: number }>('/api/jobs/import-parsed', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ jobs }),
+    }),
 }
 
 export interface ResumeDocumentData {

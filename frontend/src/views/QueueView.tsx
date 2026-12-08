@@ -1,5 +1,17 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ExternalLink, FileOutput, PackageCheck, CalendarClock, MessageSquarePlus, ShieldAlert, Send } from 'lucide-react'
+import {
+  ExternalLink,
+  FileOutput,
+  PackageCheck,
+  CalendarClock,
+  MessageSquarePlus,
+  ShieldAlert,
+  Send,
+  Mail,
+  Copy,
+  ChevronDown,
+  ChevronUp,
+} from 'lucide-react'
 import { api, type ApplicationItem } from '../lib/api'
 import { cn, formatChannelLabel } from '../lib/utils'
 import { Badge } from '../components/ui/Badge'
@@ -7,6 +19,8 @@ import { Button } from '../components/ui/Button'
 import { CompanyAvatar } from '../components/ui/CompanyAvatar'
 import { ScoreRing } from '../components/ui/ScoreRing'
 import { SegmentedControl } from '../components/ui/SegmentedControl'
+import { EmailApplyModal } from '../components/EmailApplyModal'
+import { QueueCalendarView } from '../components/QueueCalendarView'
 
 interface QueueViewProps {
   onToast: (text: string, tone?: 'ok' | 'error' | 'info') => void
@@ -27,7 +41,11 @@ function resolveStageIndex(status: string): number {
 export function QueueView({ onToast }: QueueViewProps) {
   const [apps, setApps] = useState<ApplicationItem[]>([])
   const [jobType, setJobType] = useState<'all' | '校招' | '实习'>('all')
+  const [viewMode, setViewMode] = useState<'tracks' | 'calendar'>('tracks')
   const [loading, setLoading] = useState(true)
+  const [emailPkgId, setEmailPkgId] = useState<number | null>(null)
+  const [quickFields, setQuickFields] = useState<{ key: string; label: string; value: string }[]>([])
+  const [showQuickCopy, setShowQuickCopy] = useState(true)
 
   // Safe semi-auto HR outreach panel state (Boss直聘 / 智联招聘 via CDP)
   const [outreachOpen, setOutreachOpen] = useState(false)
@@ -86,6 +104,30 @@ export function QueueView({ onToast }: QueueViewProps) {
     void loadApps()
   }, [loadApps])
 
+  useEffect(() => {
+    let cancelled = false
+    void api
+      .fetchQuickCopyFields()
+      .then((res) => {
+        if (!cancelled) setQuickFields(res.fields || [])
+      })
+      .catch(() => {
+        // Quick-copy strip is optional; silently ignore if master profile isn't imported yet
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const copyQuickField = async (label: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value)
+      onToast(`已复制「${label}」到剪贴板`, 'ok')
+    } catch {
+      onToast('复制失败，请检查剪贴板权限', 'error')
+    }
+  }
+
   const upcomingDeadlines = useMemo(
     () => apps.filter((a) => Boolean(a.deadline)).slice(0, 6),
     [apps],
@@ -120,6 +162,15 @@ export function QueueView({ onToast }: QueueViewProps) {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <SegmentedControl
+              size="xs"
+              value={viewMode}
+              onChange={setViewMode}
+              options={[
+                { value: 'tracks', label: '旅程轨' },
+                { value: 'calendar', label: '月度日历' },
+              ]}
+            />
             <SegmentedControl
               size="xs"
               value={jobType}
@@ -322,104 +373,163 @@ export function QueueView({ onToast }: QueueViewProps) {
         )}
 
         {/* Dashed Horizon Ruler */}
-        <div className="flex flex-wrap items-center gap-2.5 border-t border-dashed border-[var(--border-strong)] pt-3">
-          {upcomingDeadlines.length === 0 ? (
-            <span className="text-[12px] text-[var(--text-muted)]">当前队列暂无明确截止日期节点</span>
-          ) : (
-            upcomingDeadlines.map((d) => (
-              <div
-                key={d.id}
-                className="inline-flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 py-1 text-[11.5px]"
-              >
-                <span className="h-1.5 w-1.5 rounded-full bg-[var(--amber)]" />
-                <span className="font-medium text-[var(--text-primary)]">{d.company}</span>
-                <span className="font-mono-num text-[var(--amber)]">{d.deadline}</span>
-              </div>
-            ))
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-dashed border-[var(--border-strong)] pt-3">
+          <div className="flex flex-wrap items-center gap-2">
+            {upcomingDeadlines.length === 0 ? (
+              <span className="text-[12px] text-[var(--text-muted)]">当前队列暂无明确截止日期节点</span>
+            ) : (
+              upcomingDeadlines.map((d) => (
+                <div
+                  key={d.id}
+                  className="inline-flex items-center gap-2 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 py-1 text-[11.5px]"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-[var(--amber)]" />
+                  <span className="font-medium text-[var(--text-primary)]">{d.company}</span>
+                  <span className="font-mono-num text-[var(--amber)]">{d.deadline}</span>
+                </div>
+              ))
+            )}
+          </div>
+          {quickFields.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowQuickCopy((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <Copy className="h-3 w-3" />
+              <span>网申快捷复制条</span>
+              {showQuickCopy ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+            </button>
           )}
         </div>
-      </section>
 
-      {/* Main Horizontal Journey Tracks */}
-      <section
-        className="reveal-block flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-1"
-        style={{ animationDelay: '70ms' }}
-      >
-        {loading && apps.length === 0 ? (
-          <div className="flex h-48 items-center justify-center text-[13px] text-[var(--text-muted)]">
-            正在加载投递旅程轨...
-          </div>
-        ) : apps.length === 0 ? (
-          <div className="flex h-48 items-center justify-center rounded-2xl border border-dashed border-[var(--border-subtle)] text-[13px] text-[var(--text-muted)]">
-            当前暂无已通过待投递岗位，请先前往「审阅台」审核入队
-          </div>
-        ) : (
-          apps.map((app) => {
-            const curStage = resolveStageIndex(app.status)
-            return (
-              <div
-                key={app.id}
-                className="grid grid-cols-1 items-center gap-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-3.5 lg:grid-cols-[290px_1fr_140px] hover:border-[var(--border-strong)]"
+        {/* Collapsible 1-Click Quick-Copy Field Strip */}
+        {showQuickCopy && quickFields.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-1)] px-3 py-2">
+            <span className="mr-1 text-[11px] font-medium text-[var(--text-muted)]">点击即复制：</span>
+            {quickFields.map((f) => (
+              <button
+                key={f.key}
+                type="button"
+                title={f.value}
+                onClick={() => void copyQuickField(f.label, f.value)}
+                className="inline-flex max-w-[200px] items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 py-1 text-[11px] text-[var(--text-primary)] hover:border-[var(--accent-border)] hover:text-[var(--accent)] cursor-pointer"
               >
-                <div className="flex items-center gap-3 min-w-0">
-                  <CompanyAvatar name={app.company} logoUrl={app.company_logo_url} size="md" />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-[14px] font-semibold text-[var(--text-primary)]">{app.company}</div>
-                    <div className="truncate text-[12px] text-[var(--text-secondary)]">{app.title}</div>
-                    <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
-                      <Badge tone="neutral">{formatChannelLabel(app.channel)}</Badge>
-                      {app.cities?.[0] && <span>{app.cities[0]}</span>}
-                      {app.score !== null && <ScoreRing score={app.score} size={22} strokeWidth={2.2} />}
-                    </div>
-                  </div>
-                </div>
-
-                {/* Interactive 4-Node Horizontal Progress Rail */}
-                <div className="grid grid-cols-4 gap-2">
-                  {STAGES.map((st, idx) => {
-                    const isDone = idx < curStage
-                    const isCurrent = idx === curStage
-                    return (
-                      <button
-                        key={st.label}
-                        type="button"
-                        onClick={() => void advanceStatus(app, st.targetStatus)}
-                        className={cn(
-                          'flex items-center justify-center rounded-xl border px-2.5 py-2 text-[12px] cursor-pointer',
-                          isCurrent
-                            ? 'border-[var(--accent-border)] bg-[var(--accent)] font-semibold text-white'
-                            : isDone
-                              ? 'border-[var(--emerald)]/35 bg-[var(--emerald-soft)] font-medium text-[var(--emerald)]'
-                              : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]',
-                        )}
-                      >
-                        {st.label}
-                      </button>
-                    )
-                  })}
-                </div>
-
-                <div className="flex items-center justify-end gap-2">
-                  <Button
-                    variant="outline"
-                    size="xs"
-                    onClick={async () => {
-                      try {
-                        await api.openApplicationInEdge(app.id)
-                        onToast(`已在 Edge 中打开 ${app.company}`, 'info')
-                      } catch (err) {
-                        onToast(err instanceof Error ? err.message : '打开失败', 'error')
-                      }
-                    }}
-                  >
-                    Edge 直达 <ExternalLink className="h-3 w-3" />
-                  </Button>
-                </div>
-              </div>
-            )
-          })
+                <span className="shrink-0 font-semibold text-[var(--text-secondary)]">{f.label}</span>
+                <span className="truncate font-mono-num text-[var(--text-muted)]">{f.value}</span>
+              </button>
+            ))}
+          </div>
         )}
       </section>
+
+      {/* Main Content: Journey Tracks OR Monthly Calendar */}
+      {viewMode === 'calendar' ? (
+        <section className="reveal-block flex-1 min-h-0 overflow-y-auto pr-1" style={{ animationDelay: '70ms' }}>
+          <QueueCalendarView
+            apps={apps}
+            onOpenEmail={(pid) => setEmailPkgId(pid)}
+            onAdvanceStatus={(app, st) => void advanceStatus(app, st)}
+          />
+        </section>
+      ) : (
+        <section
+          className="reveal-block flex-1 min-h-0 overflow-y-auto space-y-2.5 pr-1"
+          style={{ animationDelay: '70ms' }}
+        >
+          {loading && apps.length === 0 ? (
+            <div className="flex h-48 items-center justify-center text-[13px] text-[var(--text-muted)]">
+              正在加载投递旅程轨...
+            </div>
+          ) : apps.length === 0 ? (
+            <div className="flex h-48 items-center justify-center rounded-2xl border border-dashed border-[var(--border-subtle)] text-[13px] text-[var(--text-muted)]">
+              当前暂无已通过待投递岗位，请先前往「审阅台」审核入队
+            </div>
+          ) : (
+            apps.map((app) => {
+              const curStage = resolveStageIndex(app.status)
+              return (
+                <div
+                  key={app.id}
+                  className="grid grid-cols-1 items-center gap-4 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-5 py-3.5 lg:grid-cols-[290px_1fr_220px] hover:border-[var(--border-strong)]"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <CompanyAvatar name={app.company} logoUrl={app.company_logo_url} size="md" />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-[14px] font-semibold text-[var(--text-primary)]">{app.company}</div>
+                      <div className="truncate text-[12px] text-[var(--text-secondary)]">{app.title}</div>
+                      <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+                        <Badge tone="neutral">{formatChannelLabel(app.channel)}</Badge>
+                        {app.cities?.[0] && <span>{app.cities[0]}</span>}
+                        {app.score !== null && <ScoreRing score={app.score} size={22} strokeWidth={2.2} />}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Interactive 4-Node Horizontal Progress Rail */}
+                  <div className="grid grid-cols-4 gap-2">
+                    {STAGES.map((st, idx) => {
+                      const isDone = idx < curStage
+                      const isCurrent = idx === curStage
+                      return (
+                        <button
+                          key={st.label}
+                          type="button"
+                          onClick={() => void advanceStatus(app, st.targetStatus)}
+                          className={cn(
+                            'flex items-center justify-center rounded-xl border px-2.5 py-2 text-[12px] cursor-pointer',
+                            isCurrent
+                              ? 'border-[var(--accent-border)] bg-[var(--accent)] font-semibold text-white'
+                              : isDone
+                                ? 'border-[var(--emerald)]/35 bg-[var(--emerald-soft)] font-medium text-[var(--emerald)]'
+                                : 'border-[var(--border-subtle)] bg-[var(--bg-surface-2)] text-[var(--text-muted)] hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]',
+                          )}
+                        >
+                          {st.label}
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    {app.package_id != null && (
+                      <Button
+                        variant={app.channel === 'email' ? 'signal' : 'secondary'}
+                        size="xs"
+                        onClick={() => setEmailPkgId(app.package_id)}
+                      >
+                        <Mail className="h-3 w-3" />
+                        邮箱直投
+                      </Button>
+                    )}
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={async () => {
+                        try {
+                          await api.openApplicationInEdge(app.id)
+                          onToast(`已在 Edge 中打开 ${app.company}`, 'info')
+                        } catch (err) {
+                          onToast(err instanceof Error ? err.message : '打开失败', 'error')
+                        }
+                      }}
+                    >
+                      Edge 直达 <ExternalLink className="h-3 w-3" />
+                    </Button>
+                  </div>
+                </div>
+              )
+            })
+          )}
+        </section>
+      )}
+
+      <EmailApplyModal
+        packageId={emailPkgId}
+        onClose={() => setEmailPkgId(null)}
+        onSent={() => void loadApps()}
+        onToast={onToast}
+      />
     </div>
   )
 }
