@@ -240,6 +240,25 @@ export function MasterResumeUploadCard({ master, onUploaded, onToast }: MasterRe
       {/* Collapsible Loaded Experiences Preview */}
       {showPreview && experiences.length > 0 && (
         <div className="space-y-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
+          {master?.demo_url && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--bg-surface-1)] px-3 py-1.5 text-[11.5px]">
+              <Badge tone="signal">项目展示</Badge>
+              <a
+                href={master.demo_url}
+                target="_blank"
+                rel="noreferrer"
+                className="truncate text-[var(--accent)] hover:underline"
+              >
+                {master.demo_url}
+              </a>
+            </div>
+          )}
+          {master?.certifications && master.certifications.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-[var(--bg-surface-1)] px-3 py-1.5 text-[11px]">
+              <Badge tone="neutral">证书</Badge>
+              <span className="text-[var(--text-secondary)]">{master.certifications.join(' · ')}</span>
+            </div>
+          )}
           {experiences.map((exp, idx) => (
             <div
               key={`${exp.organization}-${idx}`}

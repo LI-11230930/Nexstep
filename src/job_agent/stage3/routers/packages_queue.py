@@ -840,6 +840,7 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
     def api_get_resume_doc(package_id: int, template_id: str | None = None) -> dict[str, Any]:
         from ...stage2.pdf_render import (
             get_resume_templates,
+            group_skills_for_resume,
             load_safe_display_contact,
             normalize_template_id,
         )
@@ -848,6 +849,7 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
             compute_ats_coverage,
             extract_jd_ats_keywords,
         )
+        from ...stage2.tailor import ensure_balanced_experience_selection
 
         pkg = db.get_package_detail(package_id)
         if not pkg:
@@ -884,9 +886,12 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
                 doc = None
 
         if doc is not None:
-            # Auto-backfill portrait photo if missing in previously saved resume_doc.json
+            # Auto-backfill portrait photo & demoUrl if missing in previously saved resume_doc.json
             if not str(doc["basic"].get("photoDataUrl") or "").strip() and photo_data_url:
                 doc["basic"]["photoDataUrl"] = photo_data_url
+            resolved_demo_url = str(contact.get("demo_url") or ranked_profile.demo_url or "").strip()
+            if not str(doc["basic"].get("demoUrl") or "").strip() and resolved_demo_url:
+                doc["basic"]["demoUrl"] = resolved_demo_url
             if template_id:
                 norm_tid = normalize_template_id(template_id)
                 style = dict(doc.get("style") or {})
@@ -898,34 +903,48 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
                     doc["style"] = style
 
         if doc is None:
-
-            selected_list = [x for x in (tailored.get("selected") or []) if isinstance(x, dict)]
-            selected_map = {str(x.get("id") or ""): str(x.get("rewritten") or "") for x in selected_list}
-            selected_order = {str(x.get("id") or ""): i for i, x in enumerate(selected_list)}
+            raw_selected = [x for x in (tailored.get("selected") or []) if isinstance(x, dict)]
             profile_bullet_ids = {b.id for exp in ranked_profile.experiences for b in exp.bullets}
-            has_id_overlap = bool(selected_map and (set(selected_map.keys()) & profile_bullet_ids))
+            has_id_overlap = bool(
+                raw_selected and ({str(x.get("id") or "") for x in raw_selected} & profile_bullet_ids)
+            )
+            if has_id_overlap:
+                balanced_selected = ensure_balanced_experience_selection(
+                    raw_selected,
+                    ranked_profile,
+                    jd_text=jd_text,
+                    title=job_title,
+                    max_total=8,
+                )
+            else:
+                # Master resume was updated with new bullet IDs -> build balanced selection from active MasterProfile
+                balanced_selected = ensure_balanced_experience_selection(
+                    [],
+                    ranked_profile,
+                    jd_text=jd_text,
+                    title=job_title,
+                    max_total=8,
+                )
+            selected_map = {str(x.get("id") or ""): str(x.get("rewritten") or "") for x in balanced_selected}
+            selected_order = {str(x.get("id") or ""): i for i, x in enumerate(balanced_selected)}
             internships = []
             projects = []
             for exp in ranked_profile.experiences:
-                if has_id_overlap:
-                    matched_bullets = [
-                        {
-                            "id": b.id,
-                            "original": b.text,
-                            "text": selected_map[b.id],
-                            "_ord": selected_order.get(b.id, 999),
-                        }
-                        for b in exp.bullets
-                        if b.id in selected_map
-                    ]
-                    matched_bullets.sort(key=lambda item: item["_ord"])
-                    bullets = [
-                        {"id": item["id"], "original": item["original"], "text": item["text"]}
-                        for item in matched_bullets
-                    ]
-                else:
-                    # Master resume was updated with new bullet IDs -> render directly from active MasterProfile
-                    bullets = [{"id": b.id, "original": b.text, "text": b.text} for b in exp.bullets[:4]]
+                matched_bullets = [
+                    {
+                        "id": b.id,
+                        "original": b.text,
+                        "text": selected_map[b.id],
+                        "_ord": selected_order.get(b.id, 999),
+                    }
+                    for b in exp.bullets
+                    if b.id in selected_map
+                ]
+                matched_bullets.sort(key=lambda item: item["_ord"])
+                bullets = [
+                    {"id": item["id"], "original": item["original"], "text": item["text"]}
+                    for item in matched_bullets
+                ]
                 if not bullets:
                     continue
                 entry = {
@@ -942,18 +961,21 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
 
             from ...stage2.pdf_render import _build_tag_pills
 
-            tag_pills = _build_tag_pills(ranked_profile, contact)
+            tag_pills = [lbl for lbl, _ in _build_tag_pills(ranked_profile, contact)]
             edu = ranked_profile.education
             cities = pkg.get("cities") or []
-            city_str = " / ".join(cities[:2]) if isinstance(cities, list) and cities else (contact.get("location") or "中国")
+            city_str = " / ".join(cities[:2]) if isinstance(cities, list) and cities else (contact.get("city_intent") or "中国")
+            resolved_demo_url = str(contact.get("demo_url") or ranked_profile.demo_url or "").strip()
+            grouped_skills = group_skills_for_resume(ranked_profile.skills, max_groups=4, max_items_per_group=5)
             doc = {
                 "basic": {
                     "name": contact.get("name") or "求职者",
                     "targetRole": job_title or "求职意向岗位",
                     "companyTarget": str(pkg.get("company") or ""),
-                    "location": contact.get("location") or city_str,
+                    "location": contact.get("city_intent") or city_str,
                     "phone": contact.get("phone") or "",
                     "email": contact.get("email") or "",
+                    "demoUrl": resolved_demo_url,
                     "politicalStatus": contact.get("political_status") or "",
                     "status": f"{edu.graduation_year}届{edu.degree}学历（{edu.period}）" if edu.graduation_year else "",
                     "photoDataUrl": photo_data_url,
@@ -967,15 +989,12 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
                         "major": edu.major,
                         "degree": edu.degree,
                         "period": edu.period,
-                        "courses": "、".join(edu.core_courses) if edu.core_courses else "",
+                        "courses": "、".join(edu.core_courses[:10]) if edu.core_courses else "",
                     }
                 ],
                 "internships": internships,
                 "projects": projects,
-                "skills": [
-                    {"id": f"sk_{i+1}", "category": s.category or "专业技能", "name": s.name, "level": s.level}
-                    for i, s in enumerate(ranked_profile.skills)
-                ],
+                "skills": grouped_skills,
                 "certifications": list(ranked_profile.certifications),
                 "summary": str(tailored.get("summary") or ""),
                 "customSections": [],
@@ -990,10 +1009,10 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
                         "#1B2430",
                     ),
                     "fontFamily": "sans",
-                    "fontSize": 11,
-                    "lineHeight": 1.48,
-                    "sectionGap": 14,
-                    "pagePadding": 28,
+                    "fontSize": 10.5,
+                    "lineHeight": 1.4,
+                    "sectionGap": 10,
+                    "pagePadding": 22,
                 },
                 "modules": [
                     {"id": "education", "label": "教育背景", "visible": True},

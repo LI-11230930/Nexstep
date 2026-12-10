@@ -334,6 +334,8 @@ def read_safe_app_settings(
                     "bullets": bullets,
                     "experiences_count": len(experiences_preview),
                     "skills_count": skills_count,
+                    "demo_url": str(prof.get("demo_url") or "").strip(),
+                    "certifications": [str(c).strip() for c in (prof.get("certifications") or []) if str(c).strip()],
                     "experiences_preview": experiences_preview,
                     "uploaded_docs": list_uploaded_master_docs(resolved_root),
                     "updated_at": row["created_at"],
@@ -765,6 +767,45 @@ def _extract_resume_text(raw_bytes: bytes, suffix: str) -> str:
     return raw_bytes.decode("utf-8", errors="ignore").strip()
 
 
+def _extract_demo_url_from_text(text: str) -> str:
+    """Deterministically extract a project demo / portfolio URL from extracted resume text."""
+    if not text:
+        return ""
+    # PDF text extraction sometimes wraps a long URL across a newline (e.g. feishu.cn/wiki/N7kG\nwyep...)
+    normalized = re.sub(
+        r"(https?://[^\s<>\"'）]+)\r?\n([A-Za-z0-9_~:/?#\[\]@!$&()*+,;=%.-]{4,60})",
+        r"\1\2",
+        text,
+    )
+    # Prefer URLs near 项目演示 / DEMO / 作品 / 开源 / github / feishu
+    for pat in (
+        r"(?:项目演示|项目展示|DEMO|作品集|在线演示)[^\n]{0,20}?(https?://[A-Za-z0-9._~:/?#\[\]@!$&()*+,;=%-]+)",
+        r"(https?://(?:my\.feishu\.cn|github\.com|gitee\.com|notion\.so|yuque\.com)/[A-Za-z0-9._~:/?#\[\]@!$&()*+,;=%-]+)",
+    ):
+        m = re.search(pat, normalized, flags=re.IGNORECASE)
+        if m:
+            return m.group(1).rstrip(".,;。，；）)")
+    return ""
+
+
+def _sync_demo_url_to_secrets(vault_dir: Path, demo_url: str) -> None:
+    """Persist extracted demo_url into local vault/personal_secrets.json (never tracked in git)."""
+    clean_url = (demo_url or "").strip()
+    if not clean_url:
+        return
+    secrets_path = vault_dir / "personal_secrets.json"
+    try:
+        data = json.loads(secrets_path.read_text(encoding="utf-8")) if secrets_path.is_file() else {}
+        if not isinstance(data, dict):
+            data = {}
+        if data.get("demo_url") != clean_url:
+            data["demo_url"] = clean_url
+            secrets_path.parent.mkdir(parents=True, exist_ok=True)
+            secrets_path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    except (OSError, json.JSONDecodeError):
+        pass
+
+
 def _parse_resume_with_llm(
     extracted_text: str,
     cfg: UserConfig,
@@ -787,12 +828,15 @@ def _parse_resume_with_llm(
         "严禁编造任何未出现的数字、公司、项目、学校或技能。只返回合法 JSON。"
         "用户可能同时上传了多份面向不同方向的个人简历（如财务、审计、ERP、数据分析、AI自动化等），"
         "请你去重并全面融合所有真实经历（区分 internship 实习经历、project 个人/开发项目、training 校园/实训经历）、"
-        "所有专业技能、证书与核心课程，生成一份完整且丰富的 Master 简历母版。"
+        "所有专业技能、证书、核心课程以及项目演示/作品集链接（demo_url，如飞书文档、GitHub、在线演示网址等），"
+        "生成一份完整且丰富的 Master 简历母版。"
+        "技能分类（category）请统一归纳为 3-4 个简洁大类（如：财税与ERP系统、审计与风控、数据与分析、AI与自动化），不要拆成十几个零散小类。"
         "注意：不要在学院名后添加多余宣传头衔（如国家一流本科专业建设点等）。"
     )
     resume_parse_schema: dict[str, Any] = {
         "type": "object",
         "properties": {
+            "demo_url": {"type": "string"},
             "education": {
                 "type": "object",
                 "properties": {
@@ -933,6 +977,9 @@ def _parse_resume_with_llm(
             )
         if not exps:
             return None
+        parsed_demo_url = str(raw.get("demo_url") or "").strip()
+        if not parsed_demo_url:
+            parsed_demo_url = _extract_demo_url_from_text(extracted_text)
         profile = MasterProfile(
             version_tag=version_tag,
             education=edu,
@@ -942,6 +989,7 @@ def _parse_resume_with_llm(
             proper_nouns_whitelist=[
                 str(w).strip() for w in (raw.get("proper_nouns_whitelist") or []) if str(w).strip()
             ],
+            demo_url=parsed_demo_url,
         )
         prefs = raw.get("suggested_preferences") if isinstance(raw.get("suggested_preferences"), dict) else {}
         return profile, prefs
@@ -996,6 +1044,7 @@ def _build_starter_master_from_text(text: str, cfg: UserConfig, *, version_tag: 
             )
         ],
         proper_nouns_whitelist=[],
+        demo_url=_extract_demo_url_from_text(text),
     )
 
 
@@ -1057,6 +1106,8 @@ def import_resume_artifact(
         profile_json=profile.model_dump_json(),
         qa_bank_json=qa_bank.model_dump_json(),
     )
+    if profile.demo_url:
+        _sync_demo_url_to_secrets(vault_dir, profile.demo_url)
 
     synced_profile: dict[str, Any] = {}
     cfg_path = resolved_root / "config" / "user_config.yaml"
@@ -1221,6 +1272,8 @@ def _rebuild_master_from_docs(
         profile_json=profile.model_dump_json(),
         qa_bank_json=qa_bank.model_dump_json(),
     )
+    if profile.demo_url:
+        _sync_demo_url_to_secrets(vault_dir, profile.demo_url)
 
     synced_profile: dict[str, Any] = {}
     cfg_path = resolved_root / "config" / "user_config.yaml"

@@ -301,6 +301,8 @@ export interface AppSettingsPayload {
     bullets_count?: number
     experiences_count?: number
     skills_count?: number
+    demo_url?: string
+    certifications?: string[]
     experiences_preview?: {
       organization: string
       role: string
@@ -956,6 +958,7 @@ export interface ResumeDocumentData {
     location: string
     phone: string
     email: string
+    demoUrl?: string
     politicalStatus?: string
     status: string
     photoDataUrl: string

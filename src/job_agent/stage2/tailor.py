@@ -10,7 +10,7 @@ from typing import Any
 from ..config import UserConfig
 from ..db import Database
 from ..llm.base import LLMProvider, load_prompt_asset
-from ..master import MasterProfile, QABank
+from ..master import MasterExperience, MasterProfile, QABank
 from .factcheck import verify_tailored_resume
 from .pdf_render import load_safe_display_contact, render_single_page_resume_pdf
 from .resume_skill import (
@@ -26,16 +26,102 @@ def _safe_folder_name(job_id: int, company: str, title: str) -> str:
     return slug[:70]
 
 
-def _build_fallback_raw_tailor(profile: MasterProfile, focus_tags: list[str], job_type: str) -> dict[str, Any]:
-    """Safe deterministic fallback if LLM fails fact-check twice: pick Master bullets verbatim."""
-    tag_set = {t.lower() for t in focus_tags}
-    scored_bullets: list[tuple[int, str, str]] = []
+def _score_bullet_relevance(text: str, tags: list[str], jd_tokens: set[str]) -> int:
+    lower_txt = text.lower()
+    score = sum(2 for t in tags if t.lower() in jd_tokens or any(k in t.lower() for k in jd_tokens))
+    score += sum(1 for k in jd_tokens if len(k) >= 2 and k in lower_txt)
+    return score
+
+
+def ensure_balanced_experience_selection(
+    selected: list[dict[str, str]],
+    profile: MasterProfile,
+    *,
+    jd_text: str = "",
+    title: str = "",
+    max_total: int = 8,
+) -> list[dict[str, str]]:
+    """Guarantee every MasterExperience (internship / project / training) is represented without overflowing 1 page."""
+    if not profile.experiences:
+        return selected
+
+    jd_tokens = {
+        tok.lower()
+        for tok in re.findall(r"[A-Za-z0-9+#._-]{2,}|[\u4e00-\u9fff]{2,4}", f"{title} {jd_text[:1500]}")
+    }
+    bullet_to_exp: dict[str, MasterExperience] = {}
     for exp in profile.experiences:
         for b in exp.bullets:
-            overlap = sum(1 for t in b.tags if t.lower() in tag_set or any(k in t.lower() for k in tag_set))
-            scored_bullets.append((overlap, b.id, b.text))
-    scored_bullets.sort(key=lambda x: x[0], reverse=True)
-    chosen = [{"id": bid, "rewritten": txt} for _, bid, txt in scored_bullets[:10]]
+            bullet_to_exp[b.id] = exp
+
+    per_exp: dict[str, list[dict[str, str]]] = {exp.id: [] for exp in profile.experiences}
+    seen_ids: set[str] = set()
+    for item in selected:
+        bid = str(item.get("id") or "").strip()
+        txt = str(item.get("rewritten") or "").strip()
+        if not bid or not txt or bid in seen_ids or bid not in bullet_to_exp:
+            continue
+        seen_ids.add(bid)
+        per_exp[bullet_to_exp[bid].id].append({"id": bid, "rewritten": txt})
+
+    # Per-category quota caps so 1 A4 page stays crisp: internship<=3, project<=3, training<=2
+    n_exps = len(profile.experiences)
+    for exp in profile.experiences:
+        min_need = min(2, len(exp.bullets))
+        cur = per_exp[exp.id]
+        if len(cur) < min_need:
+            remaining = [b for b in exp.bullets if b.id not in seen_ids]
+            remaining.sort(key=lambda b: _score_bullet_relevance(b.text, b.tags, jd_tokens), reverse=True)
+            for b in remaining[: min_need - len(cur)]:
+                cur.append({"id": b.id, "rewritten": b.text})
+                seen_ids.add(b.id)
+
+    # Trim oversized experiences when total exceeds max_total (keep at least 2 per experience)
+    if n_exps >= 3:
+        cap_by_cat = {"internship": 3, "project": 3, "training": 2}
+        for exp in profile.experiences:
+            cap = cap_by_cat.get(exp.category, 3)
+            if len(per_exp[exp.id]) > cap:
+                per_exp[exp.id] = per_exp[exp.id][:cap]
+
+    merged: list[dict[str, str]] = []
+    for exp in profile.experiences:
+        merged.extend(per_exp[exp.id])
+
+    while len(merged) > max_total:
+        # Pop from the experience with the most bullets (>2)
+        removable = [exp.id for exp in profile.experiences if len(per_exp[exp.id]) > 2]
+        if not removable:
+            break
+        removable.sort(key=lambda eid: len(per_exp[eid]), reverse=True)
+        drop_id = per_exp[removable[0]].pop()["id"]
+        merged = [m for m in merged if m["id"] != drop_id]
+
+    return merged
+
+
+def _build_fallback_raw_tailor(profile: MasterProfile, focus_tags: list[str], job_type: str) -> dict[str, Any]:
+    """Safe deterministic fallback if LLM fails fact-check twice: pick balanced Master bullets verbatim."""
+    tag_set = {t.lower() for t in focus_tags}
+    raw_selected: list[dict[str, str]] = []
+    for exp in profile.experiences:
+        scored = [
+            (
+                sum(1 for t in b.tags if t.lower() in tag_set or any(k in t.lower() for k in tag_set)),
+                b.id,
+                b.text,
+            )
+            for b in exp.bullets
+        ]
+        scored.sort(key=lambda x: x[0], reverse=True)
+        for _, bid, txt in scored[:3]:
+            raw_selected.append({"id": bid, "rewritten": txt})
+    chosen = ensure_balanced_experience_selection(
+        raw_selected,
+        profile,
+        jd_text=" ".join(focus_tags),
+        max_total=8,
+    )
     skill_names = "、".join(s.name for s in profile.skills[:4] if s.name) or "常用办公与专业分析工具"
     summary = (
         f"{profile.education.graduation_year}届{profile.education.major}{profile.education.degree}，"
@@ -209,6 +295,14 @@ def build_package_for_match(
         if attempt > 0 and violations_log:
             payload["retry_feedback"] = violations_log[-1]
         tailored = llm.generate_json(asset=asset, payload=payload, model_override=model_used)
+        if isinstance(tailored, dict) and isinstance(tailored.get("selected"), list):
+            tailored["selected"] = ensure_balanced_experience_selection(
+                tailored["selected"],
+                ranked_profile,
+                jd_text=jd_text,
+                title=title,
+                max_total=8,
+            )
         report = verify_tailored_resume(tailored, profile, job_type=job_type, extra_fact_texts=extra_facts)
         if report.passed:
             factcheck_status = "pass"

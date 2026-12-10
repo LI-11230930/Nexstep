@@ -48,6 +48,7 @@ class MasterProfile(BaseModel):
     skills: list[SkillItem] = Field(default_factory=list)
     experiences: list[MasterExperience] = Field(default_factory=list)
     proper_nouns_whitelist: list[str] = Field(default_factory=list)
+    demo_url: str = ""
 
     def all_bullet_ids(self) -> set[str]:
         return {b.id for exp in self.experiences for b in exp.bullets}

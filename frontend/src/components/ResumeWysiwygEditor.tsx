@@ -1460,6 +1460,18 @@ export function ResumeWysiwygEditor({
                         />
                       </div>
                     </div>
+                    {doc.basic.demoUrl ? (
+                      <div>
+                        <div style={{ fontSize: '9px', letterSpacing: '0.16em', color: '#94A3B8' }}>DEMO · 项目演示</div>
+                        <div style={{ marginTop: '2px', color: '#93C5FD', wordBreak: 'break-all', fontSize: `${Math.max(9, fs - 1.2)}px` }}>
+                          <EditableText
+                            value={doc.basic.demoUrl}
+                            placeholder="点击填写项目演示链接"
+                            onChange={(v) => patchDoc((p) => ({ ...p, basic: { ...p.basic, demoUrl: v } }))}
+                          />
+                        </div>
+                      </div>
+                    ) : null}
                     <div>
                       <div style={{ fontSize: '9px', letterSpacing: '0.16em', color: '#94A3B8' }}>STATUS</div>
                       <div style={{ marginTop: '2px', color: '#F1F5F9' }}>
@@ -1470,10 +1482,38 @@ export function ResumeWysiwygEditor({
                       </div>
                     </div>
                   </div>
+                  {doc.certifications.length > 0 && (
+                    <>
+                      <div style={{ height: '1px', backgroundColor: 'rgba(255,255,255,0.14)' }} />
+                      <div>
+                        <div style={{ fontSize: '9px', letterSpacing: '0.16em', color: '#94A3B8', marginBottom: '6px' }}>
+                          CERTIFICATES · 资质证书
+                        </div>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', fontSize: `${Math.max(9, fs - 1)}px`, color: '#E2E8F0' }}>
+                          {doc.certifications.map((cert, idx) => (
+                            <div key={`obs_cert_${idx}`} style={{ lineHeight: 1.38 }}>
+                              ▪{' '}
+                              <EditableText
+                                value={cert}
+                                onChange={(v) =>
+                                  patchDoc((p) => ({
+                                    ...p,
+                                    certifications: p.certifications.map((c, i) => (i === idx ? v : c)),
+                                  }))
+                                }
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </>
+                  )}
                 </aside>
 
                 <main style={{ padding: `${pad}px ${pad + 4}px`, backgroundColor: '#FFFFFF' }}>
-                  {visibleModules.map((mod, idx) => renderSection(mod, idx))}
+                  {visibleModules
+                    .filter((m) => m.id !== 'certifications')
+                    .map((mod, idx) => renderSection(mod, idx))}
                 </main>
               </div>
             ) : tpl === 'banner_modern' ? (
@@ -1518,6 +1558,15 @@ export function ResumeWysiwygEditor({
                       <span>✉ <EditableText value={doc.basic.email} placeholder="邮箱" onChange={(v) => patchDoc((p) => ({ ...p, basic: { ...p.basic, email: v } }))} /></span>
                       <span>🎓 <EditableText value={doc.basic.status} onChange={(v) => patchDoc((p) => ({ ...p, basic: { ...p.basic, status: v } }))} /></span>
                     </div>
+                    {doc.basic.demoUrl && (
+                      <div style={{ marginTop: '4px', fontSize: `${fs - 0.8}px`, color: '#93C5FD', wordBreak: 'break-all' }}>
+                        🔗 项目演示：
+                        <EditableText
+                          value={doc.basic.demoUrl}
+                          onChange={(v) => patchDoc((p) => ({ ...p, basic: { ...p.basic, demoUrl: v } }))}
+                        />
+                      </div>
+                    )}
                   </div>
                   {doc.basic.photoDataUrl && (
                     <img
@@ -1532,30 +1581,48 @@ export function ResumeWysiwygEditor({
                 </main>
               </div>
             ) : tpl === 'editorial_academic' ? (
-              /* LAYOUT 4: CENTERED SERIF EDITORIAL (Harvard / RenderCV) */
+              /* LAYOUT 4: SERIF EDITORIAL WITH FORMAL HEADER + ID PHOTO */
               <div style={{ padding: `${pad + 4}px ${pad + 12}px` }}>
-                <header style={{ textAlign: 'center', borderBottom: `2px solid ${accent}`, paddingBottom: '12px', marginBottom: `${gap}px` }}>
-                  <div style={{ fontSize: '26px', fontWeight: 700, color: '#111827', letterSpacing: '0.1em' }}>
-                    <EditableText
-                      value={doc.basic.name}
-                      onChange={(v) => patchDoc((p) => ({ ...p, basic: { ...p.basic, name: v } }))}
+                <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px', borderBottom: `2px solid ${accent}`, paddingBottom: '10px', marginBottom: `${gap}px` }}>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: '25px', fontWeight: 700, color: '#111827', letterSpacing: '0.08em' }}>
+                      <EditableText
+                        value={doc.basic.name}
+                        onChange={(v) => patchDoc((p) => ({ ...p, basic: { ...p.basic, name: v } }))}
+                      />
+                    </div>
+                    <div style={{ marginTop: '3px', fontSize: `${fs + 0.5}px`, color: '#374151', fontWeight: 600 }}>
+                      <EditableText
+                        value={doc.basic.targetRole}
+                        onChange={(v) => patchDoc((p) => ({ ...p, basic: { ...p.basic, targetRole: v } }))}
+                      />
+                    </div>
+                    <div style={{ marginTop: '5px', display: 'flex', flexWrap: 'wrap', gap: '8px', color: '#4B5563', fontSize: `${fs - 0.5}px` }}>
+                      <EditableText value={doc.basic.location} onChange={(v) => patchDoc((p) => ({ ...p, basic: { ...p.basic, location: v } }))} />
+                      <span>|</span>
+                      <EditableText value={doc.basic.phone} placeholder="电话" onChange={(v) => patchDoc((p) => ({ ...p, basic: { ...p.basic, phone: v } }))} />
+                      <span>|</span>
+                      <EditableText value={doc.basic.email} placeholder="邮箱" onChange={(v) => patchDoc((p) => ({ ...p, basic: { ...p.basic, email: v } }))} />
+                      <span>|</span>
+                      <EditableText value={doc.basic.status} onChange={(v) => patchDoc((p) => ({ ...p, basic: { ...p.basic, status: v } }))} />
+                    </div>
+                    {doc.basic.demoUrl && (
+                      <div style={{ marginTop: '4px', color: '#1D4ED8', fontSize: `${fs - 0.8}px`, wordBreak: 'break-all' }}>
+                        项目演示：
+                        <EditableText
+                          value={doc.basic.demoUrl}
+                          onChange={(v) => patchDoc((p) => ({ ...p, basic: { ...p.basic, demoUrl: v } }))}
+                        />
+                      </div>
+                    )}
+                  </div>
+                  {doc.basic.photoDataUrl && (
+                    <img
+                      src={doc.basic.photoDataUrl}
+                      alt="avatar"
+                      style={{ width: '72px', height: '96px', objectFit: 'cover', borderRadius: '2px', border: '1px solid #CBD5E1' }}
                     />
-                  </div>
-                  <div style={{ marginTop: '4px', fontSize: `${fs + 0.5}px`, color: '#374151', fontWeight: 600 }}>
-                    <EditableText
-                      value={doc.basic.targetRole}
-                      onChange={(v) => patchDoc((p) => ({ ...p, basic: { ...p.basic, targetRole: v } }))}
-                    />
-                  </div>
-                  <div style={{ marginTop: '6px', display: 'flex', justifyContent: 'center', flexWrap: 'wrap', gap: '12px', color: '#4B5563', fontSize: `${fs - 0.5}px` }}>
-                    <EditableText value={doc.basic.location} onChange={(v) => patchDoc((p) => ({ ...p, basic: { ...p.basic, location: v } }))} />
-                    <span>|</span>
-                    <EditableText value={doc.basic.phone} placeholder="电话" onChange={(v) => patchDoc((p) => ({ ...p, basic: { ...p.basic, phone: v } }))} />
-                    <span>|</span>
-                    <EditableText value={doc.basic.email} placeholder="邮箱" onChange={(v) => patchDoc((p) => ({ ...p, basic: { ...p.basic, email: v } }))} />
-                    <span>|</span>
-                    <EditableText value={doc.basic.status} onChange={(v) => patchDoc((p) => ({ ...p, basic: { ...p.basic, status: v } }))} />
-                  </div>
+                  )}
                 </header>
                 {visibleModules.map((mod, idx) => renderSection(mod, idx))}
               </div>
@@ -1607,6 +1674,15 @@ export function ResumeWysiwygEditor({
                         <span>✉ <EditableText value={doc.basic.email} placeholder="邮箱" onChange={(v) => patchDoc((p) => ({ ...p, basic: { ...p.basic, email: v } }))} /></span>
                         {doc.basic.politicalStatus && <span>🛡 政治面貌：{doc.basic.politicalStatus}</span>}
                         <span>🎓 <EditableText value={doc.basic.status} onChange={(v) => patchDoc((p) => ({ ...p, basic: { ...p.basic, status: v } }))} /></span>
+                        {doc.basic.demoUrl && (
+                          <span style={{ color: accent, wordBreak: 'break-all' }}>
+                            🔗 项目演示：
+                            <EditableText
+                              value={doc.basic.demoUrl}
+                              onChange={(v) => patchDoc((p) => ({ ...p, basic: { ...p.basic, demoUrl: v } }))}
+                            />
+                          </span>
+                        )}
                       </div>
                     </div>
                     {doc.basic.photoDataUrl && (

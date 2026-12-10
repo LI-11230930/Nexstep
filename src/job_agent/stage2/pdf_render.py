@@ -12,7 +12,7 @@ from typing import Any
 
 from pypdf import PdfReader
 
-from ..master import MasterBullet, MasterExperience, MasterProfile
+from ..master import MasterBullet, MasterExperience, MasterProfile, SkillItem
 
 # 297mm at 96 DPI ~= 1122.5px; allow 1118px budget inside .resume-page so zero clipping occurs.
 _A4_MAX_SCROLL_HEIGHT_PX = 1118
@@ -322,23 +322,73 @@ def load_safe_display_contact(
 
 
 def should_include_demo_url(job: dict[str, Any]) -> bool:
-    """Keep personal live demo link for digital/ERP/data roles; omit for conservative SOE accounting."""
-    text = f"{job.get('title', '')} {job.get('jd_text', '')}".lower()
-    tech_hints = (
-        "erp",
-        "用友",
-        "金蝶",
-        "畅捷通",
-        "数智",
-        "信息化",
-        "数字化",
-        "实施",
-        "python",
-        "sql",
-        "系统",
-        "数据分析",
-    )
-    return any(k in text for k in tech_hints)
+    """Always display personal project showcase / demo link when configured in MasterProfile or Vault."""
+    return True
+
+
+def _normalize_skill_bucket(category: str, name: str) -> str:
+    """Consolidate fine-grained skill categories into 3-4 crisp resume buckets."""
+    cat = (category or "").strip()
+    low = f"{cat} {name}".lower()
+    if any(k in low for k in ("erp", "用友", "金蝶", "畅捷通", "财务", "会计", "核算", "税务", "业财", "咨询")):
+        return "财税与ERP系统"
+    if any(k in low for k in ("审计", "风控", "内控", "合规", "安全")):
+        return "审计与内控"
+    if any(k in low for k in ("excel", "sql", "echarts", "bi", "数据", "统计", "分析", "power query")):
+        return "数据与分析"
+    if any(k in low for k in ("python", "rpa", "ai", "agent", "fastapi", "react", "electron", "自动化", "全栈", "cloudflare", "扩展", "测试", "ci/cd")):
+        return "AI与自动化工具"
+    return cat or "核心专业技能"
+
+
+def group_skills_for_resume(
+    skills: list[SkillItem],
+    *,
+    max_groups: int = 4,
+    max_items_per_group: int = 5,
+) -> list[dict[str, str]]:
+    """Group raw SkillItems into 3-4 compact single-line category rows (matching clean A4 resume layout)."""
+    if not skills:
+        return []
+    buckets: dict[str, list[str]] = {}
+    bucket_order: list[str] = []
+    seen_names: set[str] = set()
+
+    for s in skills:
+        raw_name = (s.name or "").strip()
+        if not raw_name:
+            continue
+        norm_key = raw_name.lower()
+        if norm_key in seen_names:
+            continue
+        seen_names.add(norm_key)
+        bucket = _normalize_skill_bucket(s.category, raw_name)
+        if bucket not in buckets:
+            buckets[bucket] = []
+            bucket_order.append(bucket)
+        # Keep concise inline proficiency only for short tool names (avoid bloated double-parentheses)
+        lvl = (s.level or "").strip()
+        if lvl and "（" not in raw_name and "(" not in raw_name and len(raw_name) <= 14:
+            label = f"{raw_name}（{lvl}）"
+        else:
+            label = raw_name
+        if len(buckets[bucket]) < max_items_per_group:
+            buckets[bucket].append(label)
+
+    rows: list[dict[str, str]] = []
+    for idx, bucket in enumerate(bucket_order[:max_groups], start=1):
+        items = buckets[bucket]
+        if not items:
+            continue
+        rows.append(
+            {
+                "id": f"sk_{idx}",
+                "category": bucket,
+                "name": "、".join(items),
+                "level": "",
+            }
+        )
+    return rows
 
 
 def _group_tailored_experiences(
@@ -419,41 +469,17 @@ def _build_skills_rows(
     profile: MasterProfile,
     contact: dict[str, str],
 ) -> list[tuple[str, str]]:
-    """Assemble factual rows for .skills-box directly from MasterProfile."""
+    """Assemble compact, grouped factual rows for .skills-box directly from MasterProfile."""
     esc = html.escape
-    erp_items = [
-        s
-        for s in profile.skills
-        if any(k in (s.category + s.name).lower() for k in ("erp", "审计", "用友", "金蝶", "畅捷通"))
+    grouped = group_skills_for_resume(profile.skills, max_groups=4, max_items_per_group=5)
+    rows: list[tuple[str, str]] = [
+        (f"{esc(item['category'])}：", esc(item["name"]))
+        for item in grouped
+        if item.get("name")
     ]
-    data_items = [s for s in profile.skills if s not in erp_items]
-
-    rows: list[tuple[str, str]] = []
-    if erp_items:
-        formatted = "、".join(f"<strong>{esc(s.name)}</strong>（{esc(s.level)}）" for s in erp_items)
-        rows.append(
-            (
-                "财税与ERP系统：",
-                f"掌握{profile.education.major}专业核心课程与企业会计准则基础；实务工具方面涵盖 {formatted}，可完成账套初始化、凭证审核、资产台账核对与审计测试。",
-            )
-        )
-    if data_items:
-        formatted = "、".join(f"<strong>{esc(s.name)}</strong>（{esc(s.level)}）" for s in data_items)
-        rows.append(
-            (
-                "办公与数智工具：",
-                f"具备财会数据处理与办公自动化能力，工具能力包括 {formatted}，可用于跨表勾稽校验、数据清洗聚合与财务指标汇总。",
-            )
-        )
-
-    qual_parts: list[str] = []
-    if profile.certifications:
+    if not rows and profile.certifications:
         certs = "、".join(esc(c) for c in profile.certifications)
-        qual_parts.append(f"持有 {certs}")
-    if contact.get("political_status"):
-        qual_parts.append(f"政治面貌：{esc(contact['political_status'])}")
-    qual_parts.append("工作作风严谨细致，注重账实核验与档案规范，期望长期稳定深耕财务条线")
-    rows.append(("资质与综合素养：", "；".join(qual_parts) + "。"))
+        rows.append(("资质证书：", certs))
     return rows
 
 
@@ -504,7 +530,7 @@ def render_resume_html(
     selected = list(tailored.get("selected") or [])
     groups = _group_tailored_experiences(profile, selected)
     show_demo = should_include_demo_url(job)
-    demo_url = c.get("demo_url", "")
+    demo_url = (c.get("demo_url") or profile.demo_url or "").strip()
 
     # Density tuning across 3 levels (0=standard, 1=tight, 2=ultra-compact) for 8-10 rich bullets
     metrics = {
@@ -595,9 +621,10 @@ def render_resume_html(
         contact_items.append(
             f'<div class="contact-item">{_SVG_CHECK}<span>{esc(intern_availability)}</span></div>'
         )
-    elif show_demo and demo_url:
+    if show_demo and demo_url:
+        href = esc(demo_url if demo_url.startswith("http") else f"https://{demo_url}")
         contact_items.append(
-            f'<div class="contact-item">{_SVG_LINK}<span>项目演示：{esc(demo_url)}</span></div>'
+            f'<div class="contact-item">{_SVG_LINK}<span>项目演示：<a href="{href}" style="color:inherit;text-decoration:underline;">{esc(demo_url)}</a></span></div>'
         )
 
     avatar_uri = c.get("avatar_data_uri", "")
@@ -1020,7 +1047,7 @@ def render_resume_html(
           <span class="section-subtitle">EDUCATION</span>
         </div>
         <div class="edu-row">
-          <span class="edu-school">{esc(edu.school)}（{esc(edu.college.replace('（', ' / ').replace('）', ''))}）</span>
+          <span class="edu-school">{esc(edu.school)}{f"（{esc(edu.college.replace('（', ' / ').replace('）', ''))}）" if edu.college.strip() else ""}</span>
           <span class="edu-major">{esc(edu.major)}（{esc(edu.degree.replace('（', ' / ').replace('）', ''))}）</span>
           <span class="edu-time">{esc(edu.period)}</span>
         </div>
@@ -1061,7 +1088,7 @@ def render_resume_html(
       <span class="section-subtitle">Education Background</span>
     </div>
     <div class="edu-row">
-      <span class="edu-school">{esc(edu.school)}（{esc(edu.college.replace('（', ' / ').replace('）', ''))}）</span>
+      <span class="edu-school">{esc(edu.school)}{f"（{esc(edu.college.replace('（', ' / ').replace('）', ''))}）" if edu.college.strip() else ""}</span>
       <span class="edu-major">{esc(edu.major)}（{esc(edu.degree.replace('（', ' / ').replace('）', ''))}）</span>
       <span class="edu-time">{esc(edu.period)}（预计毕业）</span>
     </div>
@@ -1088,7 +1115,7 @@ def render_resume_html(
 """
 
 
-def _html_to_pdf_bytes_and_height(html_text: str) -> tuple[bytes, float]:
+def _html_to_pdf_bytes_and_height(html_text: str, *, auto_fit_single_page: bool = False) -> tuple[bytes, float]:
     from playwright.sync_api import Error as PlaywrightError
     from playwright.sync_api import sync_playwright
 
@@ -1104,7 +1131,24 @@ def _html_to_pdf_bytes_and_height(html_text: str) -> tuple[bytes, float]:
                 "() => (document.querySelector('.resume-page') || document.body).scrollHeight"
             )
         )
-        pdf_bytes = page.pdf(format="A4", print_background=True)
+        pdf_scale = 1.0
+        if auto_fit_single_page and scroll_height > _A4_MAX_SCROLL_HEIGHT_PX:
+            # Fit cleanly onto 1 single A4 page without spilling trailing lines onto Page 2
+            ratio = max(0.72, min(1.0, (_A4_MAX_SCROLL_HEIGHT_PX - 4) / scroll_height))
+            page.evaluate(
+                """(r) => {
+                    const el = document.querySelector('.resume-page') || document.body;
+                    el.style.zoom = String(r);
+                    el.style.minHeight = '0';
+                }""",
+                ratio,
+            )
+            scroll_height = float(
+                page.evaluate(
+                    "() => (document.querySelector('.resume-page') || document.body).getBoundingClientRect().height"
+                )
+            )
+        pdf_bytes = page.pdf(format="A4", print_background=True, scale=pdf_scale)
         browser.close()
     return pdf_bytes, scroll_height
 
@@ -1120,9 +1164,9 @@ def render_html_to_pdf_file(
     *,
     template_id: str = "obsidian_column",
 ) -> dict[str, Any]:
-    """Print pixel-identical WYSIWYG HTML directly to A4 PDF and save alongside resume.html."""
+    """Print pixel-identical WYSIWYG HTML directly to single-page A4 PDF and save alongside resume.html."""
     output_pdf_path.parent.mkdir(parents=True, exist_ok=True)
-    pdf_bytes, scroll_height = _html_to_pdf_bytes_and_height(html_text)
+    pdf_bytes, scroll_height = _html_to_pdf_bytes_and_height(html_text, auto_fit_single_page=True)
     output_pdf_path.write_bytes(pdf_bytes)
     output_pdf_path.with_suffix(".html").write_text(html_text, encoding="utf-8")
     reader = PdfReader(str(output_pdf_path))
@@ -1148,10 +1192,21 @@ def render_single_page_resume_pdf(
     template_id: str = "executive_classic",
 ) -> dict[str, Any]:
     """Render HTML resume to A4 PDF and enforce exact 1-page + unclipped + selectable Chinese text."""
+    from .tailor import ensure_balanced_experience_selection
+
     output_pdf_path.parent.mkdir(parents=True, exist_ok=True)
+    raw_selected = [x for x in (tailored.get("selected") or []) if isinstance(x, dict)]
+    if tailored.get("source") != "user_saved":
+        raw_selected = ensure_balanced_experience_selection(
+            raw_selected,
+            profile,
+            jd_text=str(job.get("jd_text") or ""),
+            title=str(job.get("title") or ""),
+            max_total=8,
+        )
     working_tailored = {
         "summary": tailored.get("summary", ""),
-        "selected": list(tailored.get("selected") or []),
+        "selected": raw_selected,
     }
 
     page_count = 0
