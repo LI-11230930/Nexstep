@@ -31,9 +31,9 @@ SOURCE_ACCOUNT_PLATFORMS: list[dict[str, Any]] = [
         "name": "智联招聘",
         "db_sources": ["zhaopin"],
         "home_url": "https://xiaoyuan.zhaopin.com/",
-        "messages_url": "https://i.zhaopin.com/schedule",
+        "messages_url": "https://i.zhaopin.com/im",
         "supports_live_scan": True,
-        "description": "查看智联招聘投递反馈、HR 沟通消息与面试邀请",
+        "description": "查看智联招聘消息中心（IM）、HR 沟通与投递邀请",
     },
     {
         "id": "shixiseng",
@@ -129,24 +129,51 @@ _EXTRACT_CHAT_DOM_JS = """
       }
     });
   } else if (site === 'zhaopin') {
-    accountName = clean(document.querySelector('.zp-passport-widget__username, .user-name, [class*="userName"]')?.textContent);
-    document.querySelectorAll('.schedule-item, .message-item, .chat-item, .deliver-item, [class*="deliver-card"], [class*="message-card"]').forEach((el) => {
-      const title = clean(el.querySelector('[class*="job"], [class*="title"], h3, h4')?.textContent);
-      const company = clean(el.querySelector('[class*="company"], [class*="corp"]')?.textContent);
-      const msg = clean(el.querySelector('[class*="status"], [class*="desc"], [class*="msg"], p')?.textContent);
-      const tm = clean(el.querySelector('[class*="time"], [class*="date"]')?.textContent);
-      if (title || company || msg) {
+    accountName = clean(
+      document.querySelector('.zp-passport-widget__username, .home-header__user-name, .user-name, [class*="userName"]')?.textContent
+    );
+    document.querySelectorAll('.im-session-item').forEach((el) => {
+      const hrName = clean(el.querySelector('.im-session-item__name')?.textContent);
+      const company = clean(el.querySelector('.im-session-item__company-name, .im-session-item__company')?.textContent);
+      const jobTitle = clean(el.querySelector('.im-session-item__job')?.textContent);
+      const salary = clean(el.querySelector('.im-session-item__salary')?.textContent);
+      const preview = clean(el.querySelector('.im-session-item__preview, .im-session-item__preview-row')?.textContent);
+      const tm = clean(el.querySelector('.im-session-item__time, [class*="time"]')?.textContent);
+      const badgeTxt = clean(el.querySelector('[class*="badge"], [class*="unread"], .el-badge__content')?.textContent);
+      const unread = parseInt(badgeTxt, 10) || 0;
+      unreadTotal += unread;
+      if (hrName || company || preview) {
+        const jobLabel = salary && jobTitle ? `${jobTitle} (${salary})` : (jobTitle || salary);
         items.push({
-          hr_name: 'HR / 企业反馈',
+          hr_name: hrName || '招聘者',
           company: company || '',
-          job_title: title || '',
-          message: msg || '',
+          job_title: jobLabel || '',
+          message: preview || '',
           time: tm || '',
-          unread: 0,
+          unread,
           url,
         });
       }
     });
+    if (items.length === 0) {
+      document.querySelectorAll('.schedule-item, .message-item, .chat-item, .deliver-item, [class*="deliver-card"], [class*="message-card"]').forEach((el) => {
+        const title = clean(el.querySelector('[class*="job"], [class*="title"], h3, h4')?.textContent);
+        const company = clean(el.querySelector('[class*="company"], [class*="corp"]')?.textContent);
+        const msg = clean(el.querySelector('[class*="status"], [class*="desc"], [class*="msg"], p')?.textContent);
+        const tm = clean(el.querySelector('[class*="time"], [class*="date"]')?.textContent);
+        if (title || company || msg) {
+          items.push({
+            hr_name: 'HR / 企业反馈',
+            company: company || '',
+            job_title: title || '',
+            message: msg || '',
+            time: tm || '',
+            unread: 0,
+            url,
+          });
+        }
+      });
+    }
   } else if (site === 'shixiseng' || site === 'iguopin') {
     accountName = clean(document.querySelector('.user-name, .nickname, [class*="user-name"], [class*="username"]')?.textContent);
     document.querySelectorAll('.deliver-item, .delivery-item, .msg-item, .ant-list-item, [class*="deliver"], [class*="record-item"]').forEach((el) => {
@@ -345,6 +372,19 @@ def sync_source_accounts(
 
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
 
+    def _match_open_page(pages: list[Any], pid: str) -> Any | None:
+        url_hints = {
+            "zhipin": ("zhipin.com/web/geek/chat", "zhipin.com"),
+            "zhaopin": ("i.zhaopin.com/im", "i.zhaopin.com/schedule", "i.zhaopin.com"),
+            "shixiseng": ("shixiseng.com/my/deliver", "shixiseng.com/chat", "shixiseng.com"),
+            "iguopin": ("iguopin.com/user", "iguopin.com"),
+        }.get(pid, (pid,))
+        for hint in url_hints:
+            for pg in pages:
+                if hint in (pg.url or "").lower():
+                    return pg
+        return None
+
     with sync_playwright() as p:
         browser = p.chromium.connect_over_cdp(cdp_url)
         try:
@@ -352,7 +392,10 @@ def sync_source_accounts(
             for spec in targets:
                 pid = spec["id"]
                 msg_url = spec["messages_url"]
-                page = ctx.new_page()
+                existing_pg = _match_open_page(list(ctx.pages), pid)
+                reused_tab = existing_pg is not None
+                page = existing_pg if reused_tab else ctx.new_page()
+                leave_open = reused_tab
                 xhr_invites: list[dict[str, Any]] = []
 
                 def _on_resp(resp: Any, _pid: str = pid, _buf: list[dict[str, Any]] = xhr_invites) -> None:
@@ -364,22 +407,33 @@ def sync_source_accounts(
 
                 page.on("response", _on_resp)
                 try:
-                    page.goto(msg_url, wait_until="domcontentloaded", timeout=18000)
-                    with contextlib.suppress(PlaywrightError):
-                        page.wait_for_load_state("networkidle", timeout=5000)
-                    time.sleep(2.2)
+                    # Only navigate if we opened a new tab or the existing tab is not already on the messages page
+                    cur_low = (page.url or "").lower()
+                    already_on_msg = (
+                        (pid == "zhipin" and "zhipin.com/web/geek/chat" in cur_low)
+                        or (pid == "zhaopin" and ("i.zhaopin.com/im" in cur_low or "i.zhaopin.com/schedule" in cur_low))
+                        or (pid == "shixiseng" and ("shixiseng.com/my/deliver" in cur_low or "shixiseng.com/chat" in cur_low))
+                        or (pid == "iguopin" and "iguopin.com/user" in cur_low)
+                    )
+                    if not already_on_msg:
+                        page.goto(msg_url, wait_until="domcontentloaded", timeout=18000)
+                        with contextlib.suppress(PlaywrightError):
+                            page.wait_for_load_state("networkidle", timeout=5000)
+                        time.sleep(2.2)
 
                     res = page.evaluate(_EXTRACT_CHAT_DOM_JS, pid) or {}
                     cur_url = str(res.get("url") or page.url or "")
                     head = str(res.get("bodyHead") or "")
                     if is_gated_page(cur_url, head):
+                        # Never close a login/verification tab so the user can log in calmly
+                        leave_open = True
                         cache[pid] = {
                             "status": "needs_login",
                             "account_name": "",
                             "unread_count": 0,
                             "invitations": [],
                             "checked_at": now_str,
-                            "note": "尚未登录或需要验证，点击「打开消息页」登录后即可同步。",
+                            "note": "尚未登录或需要验证，请在已打开的浏览器标签页扫码登录后，再点击「同步该平台邀请」。",
                         }
                     else:
                         dom_items = res.get("items") if isinstance(res.get("items"), list) else []
@@ -437,8 +491,9 @@ def sync_source_accounts(
                 finally:
                     with contextlib.suppress(Exception):
                         page.remove_listener("response", _on_resp)
-                    with contextlib.suppress(PlaywrightError):
-                        page.close()
+                    if not leave_open:
+                        with contextlib.suppress(PlaywrightError):
+                            page.close()
         finally:
             browser.close()
 

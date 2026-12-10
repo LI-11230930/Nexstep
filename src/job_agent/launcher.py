@@ -303,19 +303,33 @@ def launch_cdp_browser(
 
     if is_http_healthy(f"{cdp_url}/json/version", timeout=1.0):
         opened_tab = False
-        try:
-            from playwright.sync_api import Error as PlaywrightError
-            from playwright.sync_api import sync_playwright
-
-            with sync_playwright() as p:
-                browser = p.chromium.connect_over_cdp(cdp_url, timeout=3000)
-                ctx = browser.contexts[0] if browser.contexts else browser.new_context()
-                page = ctx.new_page()
-                page.goto(url, wait_until="domcontentloaded", timeout=12000)
-                page.bring_to_front()
+        browser_exe = find_chromium_executable()
+        profile_dir = (user_data_dir or (resolved_root / "local" / "edge_profile")).resolve()
+        if browser_exe is not None:
+            # Use Edge/Chrome native single-instance handoff instead of Playwright CDP
+            # so login pages (e.g. Boss直聘) never get CDP-instrumented or flash-closed.
+            creationflags = 0
+            if os.name == "nt":
+                creationflags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
+                    subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+                )
+            try:
+                subprocess.Popen(
+                    [
+                        str(browser_exe),
+                        f"--user-data-dir={profile_dir}",
+                        url,
+                    ],
+                    cwd=str(resolved_root),
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
+                    creationflags=creationflags,
+                    start_new_session=(os.name != "nt"),
+                )
                 opened_tab = True
-        except (ImportError, PlaywrightError, OSError):
-            opened_tab = False
+            except OSError:
+                opened_tab = False
         return {
             "ok": True,
             "status": "already_running",
