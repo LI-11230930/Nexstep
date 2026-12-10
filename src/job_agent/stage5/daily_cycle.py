@@ -531,11 +531,27 @@ def run_daily_cycle(
                     "high_score_count": high_count,
                     "mode": "local_prefilter_only",
                 }
-                pending_pairs = db.get_matches_needing_packages(
+                raw_pending_pairs = db.get_matches_needing_packages(
                     master_version_id=master_id,
-                    min_score=effective_min_score,
-                    limit=package_limit,
+                    min_score=effective_min_score if cf_compiled is None else 0,
+                    limit=max(package_limit * 10, 200),
                 )
+                if cf_compiled is not None:
+                    filtered_pairs: list[tuple[int, dict[str, Any], dict[str, Any]]] = []
+                    for job_dict, match_row in raw_pending_pairs:
+                        ev = cf_compiled.evaluate(job_dict)
+                        if not ev["passed"]:
+                            continue
+                        eff = int(ev["effective_score"])
+                        if eff < effective_min_score:
+                            continue
+                        updated_match = dict(match_row)
+                        updated_match["score"] = eff
+                        filtered_pairs.append((eff, job_dict, updated_match))
+                    filtered_pairs.sort(key=lambda x: (x[0], int(x[2].get("id") or 0)), reverse=True)
+                    pending_pairs = [(j, m) for _, j, m in filtered_pairs[:package_limit]]
+                else:
+                    pending_pairs = raw_pending_pairs[:package_limit]
                 built_count = 0
                 for job_dict, match_row in pending_pairs:
                     build_package_for_match(
