@@ -473,7 +473,17 @@ export const api = {
     }>('/api/stage5/sync-all-sources', { method: 'POST' }),
 
   triggerRunScreen: () =>
-    requestJson<{ status: string }>('/api/stage5/run-screen', { method: 'POST' }),
+    requestJson<{
+      status: string
+      steps?: {
+        stage2?: {
+          packages_built?: number
+          skipped?: boolean
+          reason?: string
+          match?: { scored?: number; high_score_count?: number }
+        }
+      }
+    }>('/api/stage5/run-screen', { method: 'POST' }),
 
   fetchNotifications: (unreadOnly = false) =>
     requestJson<{ status: string; unread_count: number; items: NotificationItem[] }>(

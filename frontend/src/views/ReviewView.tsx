@@ -10,6 +10,7 @@ import {
   SlidersHorizontal,
   Undo2,
   MapPin,
+  Sparkles,
 } from 'lucide-react'
 import { api, type PackageSummary } from '../lib/api'
 import { matchesShortcut, useShortcuts } from '../lib/shortcuts'
@@ -52,6 +53,7 @@ export function ReviewView({
   const [lensTab, setLensTab] = useState<'highlights' | 'jd' | 'qa'>('highlights')
   const [loading, setLoading] = useState(true)
   const [deciding, setDeciding] = useState(false)
+  const [batchBuilding, setBatchBuilding] = useState(false)
   const [verifyingCompany, setVerifyingCompany] = useState(false)
   const [templates, setTemplates] = useState<
     { id: string; name: string; tagline: string; best_for: string; style_note: string; accent_hex: string }[]
@@ -239,6 +241,25 @@ export function ReviewView({
     onToast(`已复制${label}`, 'ok')
   }
 
+  const handleBatchBuildPackages = async () => {
+    setBatchBuilding(true)
+    try {
+      const res = await api.triggerRunScreen()
+      const built = Number(res.steps?.stage2?.packages_built ?? 0)
+      if (built > 0) {
+        onToast(`已为 ${built} 个初筛达标岗位生成定制简历并加入待审`, 'ok')
+      } else {
+        onToast('当前暂无新的初筛达标岗位需要制包，可先去「岗位大盘」采岗或调整初筛阈值', 'info')
+      }
+      await loadList()
+      onCountsChange?.()
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '批量生成待审简历失败', 'error')
+    } finally {
+      setBatchBuilding(false)
+    }
+  }
+
   return (
     <div className="relative flex h-full min-h-0 flex-col gap-3.5 overflow-hidden">
       {undoBanner && (
@@ -261,8 +282,19 @@ export function ReviewView({
         {/* Left: Curated A4 PDF Lightbox */}
         <div className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)]">
           {!activePkg ? (
-            <div className="flex flex-1 items-center justify-center text-[13px] text-[var(--text-muted)]">
-              {loading ? '正在加载定制简历灯箱...' : '当前筛选下暂无待审投递包'}
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center text-[13px] text-[var(--text-muted)]">
+              <span>{loading ? '正在加载定制简历灯箱...' : '当前筛选下暂无待审投递包'}</span>
+              {!loading && (
+                <Button
+                  variant="signal"
+                  size="sm"
+                  disabled={batchBuilding}
+                  onClick={() => void handleBatchBuildPackages()}
+                >
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {batchBuilding ? '正在为达标岗位批量生成定制简历...' : '一键拉取初筛达标岗生成待审简历（+15 份）'}
+                </Button>
+              )}
             </div>
           ) : (
             <div className="flex h-full min-h-0 flex-col">
@@ -346,6 +378,16 @@ export function ReviewView({
                   {lbl}
                 </button>
               ))}
+                <button
+                  type="button"
+                  disabled={batchBuilding}
+                  onClick={() => void handleBatchBuildPackages()}
+                  title="从岗位大盘初筛达标岗位中批量生成下一批定制简历进入待审"
+                  className="ml-1 inline-flex items-center gap-1 rounded-md border border-[var(--accent-border)] bg-[var(--accent-soft)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--accent)] hover:opacity-90 cursor-pointer disabled:opacity-50"
+                >
+                  <Sparkles className="h-3 w-3" />
+                  {batchBuilding ? '制包中...' : '+拉取待审'}
+                </button>
               {filterActive && (
                 <button
                   type="button"

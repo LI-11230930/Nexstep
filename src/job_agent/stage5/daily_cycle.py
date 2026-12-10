@@ -486,6 +486,11 @@ def run_daily_cycle(
                 cf = resolved_cfg.preferences.custom_filter
                 cf_compiled = compile_custom_filter(resolved_cfg) if cf.enabled else None
                 meta_by_id = {int(j["id"]): meta for j, meta in candidates_with_meta}
+                effective_min_score = (
+                    int(cf.min_display_score)
+                    if cf.enabled
+                    else int(resolved_cfg.scoring.min_score_for_package)
+                )
                 scored_count = 0
                 high_count = 0
                 for j in candidate_jobs:
@@ -519,7 +524,7 @@ def run_daily_cycle(
                         prompt_version="prefilter-v1",
                     )
                     scored_count += 1
-                    if score_val >= resolved_cfg.scoring.min_score_for_package:
+                    if score_val >= effective_min_score:
                         high_count += 1
                 match_stats = {
                     "scored": scored_count,
@@ -528,7 +533,7 @@ def run_daily_cycle(
                 }
                 pending_pairs = db.get_matches_needing_packages(
                     master_version_id=master_id,
-                    min_score=resolved_cfg.scoring.min_score_for_package,
+                    min_score=effective_min_score,
                     limit=package_limit,
                 )
                 built_count = 0

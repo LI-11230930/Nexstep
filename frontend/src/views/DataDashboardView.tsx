@@ -259,6 +259,32 @@ export function DataDashboardView({ onToast, theme, onOpenPackage }: DataDashboa
               <Radar className={cn('h-3.5 w-3.5', busyAction === 'sync_all' && 'animate-spin')} />
               {busyAction === 'sync_all' ? '全源采岗中...' : '全源深度采岗'}
             </Button>
+            <Button
+              variant="signal"
+              size="xs"
+              disabled={busyAction !== null}
+              onClick={async () => {
+                setBusyAction('batch_tailor')
+                try {
+                  const res = await api.triggerRunScreen()
+                  const built = Number(res.steps?.stage2?.packages_built ?? 0)
+                  onToast(
+                    built > 0
+                      ? `已为 ${built} 个初筛达标岗位生成定制简历并送入「人工审阅」`
+                      : '当前达标岗位均已制包或暂无新达标岗位',
+                    built > 0 ? 'ok' : 'info',
+                  )
+                  await loadData()
+                } catch (err) {
+                  onToast(err instanceof Error ? err.message : '批量生成定制简历失败', 'error')
+                } finally {
+                  setBusyAction(null)
+                }
+              }}
+            >
+              <Sparkles className={cn('h-3.5 w-3.5', busyAction === 'batch_tailor' && 'animate-spin')} />
+              {busyAction === 'batch_tailor' ? '批量制包中...' : '批量送入审阅'}
+            </Button>
             <Button variant="outline" size="xs" onClick={() => setAccountsOpen(true)}>
               <UserCheck className="h-3.5 w-3.5 text-[var(--emerald)]" />
               账号与 HR 邀请
