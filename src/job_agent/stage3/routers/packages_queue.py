@@ -27,6 +27,7 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
         decision: str = "all",
         job_type: str = "all",
         min_score: int = 0,
+        city: str = "",
         ignore_global_filter: bool = False,
     ) -> dict[str, Any]:
         from ...filters import compile_custom_filter, describe_custom_filter
@@ -70,11 +71,43 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
         )
         campus_count = sum(1 for p in all_for_decision if p.get("job_type") != "实习")
         intern_count = sum(1 for p in all_for_decision if p.get("job_type") == "实习")
+
+        def _norm_city_token(raw: str) -> str:
+            tok = re.split(r"[·\-/（(]", str(raw or "").strip())[0].strip()
+            if tok.endswith("市") and len(tok) > 2:
+                tok = tok[:-1]
+            return tok
+
+        city_counter: dict[str, int] = {}
+        for p in all_for_decision:
+            seen_pkg_cities: set[str] = set()
+            for raw_c in p.get("cities") or []:
+                norm_c = _norm_city_token(str(raw_c))
+                if norm_c and norm_c not in seen_pkg_cities:
+                    seen_pkg_cities.add(norm_c)
+                    city_counter[norm_c] = city_counter.get(norm_c, 0) + 1
+        available_cities = [
+            {"city": c, "count": n}
+            for c, n in sorted(city_counter.items(), key=lambda kv: (-kv[1], kv[0]))
+        ]
+
         norm_job_type = normalize_job_type_filter(job_type)
-        if norm_job_type == "all":
-            pkgs = [dict(p) for p in all_for_decision[:200]]
-        else:
-            pkgs = [dict(p) for p in all_for_decision if p.get("job_type") == norm_job_type][:200]
+        filtered = (
+            all_for_decision
+            if norm_job_type == "all"
+            else [p for p in all_for_decision if p.get("job_type") == norm_job_type]
+        )
+        clean_city = _norm_city_token(city)
+        if clean_city:
+            filtered = [
+                p
+                for p in filtered
+                if any(
+                    clean_city in str(raw_c) or _norm_city_token(str(raw_c)) == clean_city
+                    for raw_c in (p.get("cities") or [])
+                )
+            ]
+        pkgs = [dict(p) for p in filtered[:200]]
         from ...company_check import normalize_company_key
         from ...company_logo import list_cached_logo_stems
 
@@ -105,6 +138,7 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
             "applications_count": len(apps),
             "campus_count": campus_count,
             "intern_count": intern_count,
+            "available_cities": available_cities,
             "global_filter_active": cf_active,
             "global_filter_summary": describe_custom_filter(cur_cfg) if cf_active else "",
         }

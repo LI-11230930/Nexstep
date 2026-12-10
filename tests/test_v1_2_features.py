@@ -142,3 +142,107 @@ def test_batch_resume_import_delete_and_academic_photo(tmp_path: Path) -> None:
     assert del_res["rebuilt"] is True
     assert len(del_res["uploaded_docs"]) == 1
     assert del_res["uploaded_docs"][0]["filename"] == "resume_main.txt"
+
+
+def test_review_city_filter_and_source_accounts_endpoints(tmp_path: Path) -> None:
+    from job_agent.stage4.source_accounts import _extract_zhipin_chat_xhr
+
+    db_path = tmp_path / "data" / "job_agent.db"
+    db = Database(db_path)
+    db.init_schema()
+    mv_id = db.upsert_master_version(version_tag="v1", profile_json='{"name": "测试者"}', qa_bank_json="{}")
+
+    db.upsert_jobs(
+        [
+            {
+                "dedup_hash": "city-filter-cd",
+                "source": "zhipin",
+                "source_job_id": "zp-cd-1",
+                "company": "成都科技",
+                "title": "财务管培生",
+                "job_type": "校招",
+                "cities": ["成都·高新区"],
+                "jd_text": "成都财务",
+                "url": "https://www.zhipin.com/job_detail/1.html",
+            },
+            {
+                "dedup_hash": "city-filter-ty",
+                "source": "zhaopin",
+                "source_job_id": "zl-ty-1",
+                "company": "太原集团",
+                "title": "会计专员",
+                "job_type": "校招",
+                "cities": ["太原市"],
+                "jd_text": "太原会计",
+                "url": "https://www.zhaopin.com/job/2",
+            },
+        ]
+    )
+    with db.connect() as conn:
+        j_rows = conn.execute("SELECT id FROM jobs ORDER BY id ASC").fetchall()
+    for r in j_rows:
+        jid = int(r["id"])
+        mid = db.insert_match(
+            job_id=jid,
+            master_version_id=mv_id,
+            rule_pass=True,
+            score=88,
+            reasons=["匹配"],
+            gaps=[],
+            strategy={},
+            model="mock",
+            prompt_version="v1",
+        )
+        db.insert_package(
+            job_id=jid,
+            match_id=mid,
+            master_version_id=mv_id,
+            resume_pdf_path="",
+            diff_md_path="",
+            qa={},
+            greeting="您好",
+            retry_count=0,
+            factcheck_status="pass",
+            factcheck_log="ok",
+        )
+
+    app = create_review_app(db_path=db_path, output_root=tmp_path / "output")
+    client = TestClient(app)
+
+    r_all = client.get("/api/packages")
+    assert r_all.status_code == 200
+    all_body = r_all.json()
+    city_names = [c["city"] for c in all_body["available_cities"]]
+    assert "成都" in city_names
+    assert "太原" in city_names
+
+    r_cd = client.get("/api/packages?city=成都")
+    assert r_cd.status_code == 200
+    cd_pkgs = r_cd.json()["packages"]
+    assert len(cd_pkgs) == 1
+    assert cd_pkgs[0]["company"] == "成都科技"
+
+    r_acc = client.get("/api/accounts/sources")
+    assert r_acc.status_code == 200
+    plats = {p["id"]: p for p in r_acc.json()["platforms"]}
+    assert plats["zhipin"]["job_count"] == 1
+    assert plats["zhaopin"]["job_count"] == 1
+
+    xhr_parsed = _extract_zhipin_chat_xhr(
+        {
+            "zpData": {
+                "result": [
+                    {
+                        "name": "李HR",
+                        "brandName": "示例公司",
+                        "jobName": "财务管培生",
+                        "lastText": "您好，看了您的简历很合适，邀请您投递！",
+                        "unreadMsgCount": 1,
+                    }
+                ]
+            }
+        }
+    )
+    assert len(xhr_parsed) == 1
+    assert xhr_parsed[0]["is_invitation"] is True
+    assert xhr_parsed[0]["unread"] == 1

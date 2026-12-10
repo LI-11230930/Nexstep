@@ -716,4 +716,30 @@ def build_data_dashboard_router(ctx: WorkbenchContext) -> APIRouter:
         dash_cache.clear()
         return {"status": "ok", "total": len(records), **stats}
 
+    @router.get("/api/accounts/sources")
+    def api_list_source_accounts() -> dict[str, Any]:
+        from ...stage4.source_accounts import list_source_accounts
+
+        return list_source_accounts(db, root=ctx.root)
+
+    @router.post("/api/accounts/sources/sync")
+    def api_sync_source_accounts(payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        from ...stage4.source_accounts import sync_source_accounts
+
+        body = payload or {}
+        platform = str(body.get("platform") or "").strip() or None
+        try:
+            return sync_source_accounts(db, platform=platform, root=ctx.root)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @router.post("/api/accounts/sources/{platform}/open")
+    def api_open_source_account(platform: str, target: str = "messages") -> dict[str, Any]:
+        from ...stage4.source_accounts import open_source_account_page
+
+        try:
+            return open_source_account_page(platform, target=target, root=ctx.root)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     return router

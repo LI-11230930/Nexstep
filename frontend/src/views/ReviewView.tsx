@@ -9,6 +9,7 @@ import {
   Copy,
   SlidersHorizontal,
   Undo2,
+  MapPin,
 } from 'lucide-react'
 import { api, type PackageSummary } from '../lib/api'
 import { matchesShortcut, useShortcuts } from '../lib/shortcuts'
@@ -44,6 +45,8 @@ export function ReviewView({
 
   const [jobType, setJobType] = useState<'all' | '校招' | '实习'>('all')
   const [decision, setDecision] = useState<'all' | 'pending' | 'approve' | 'later' | 'reject'>('all')
+  const [cityFilter, setCityFilter] = useState('')
+  const [availableCities, setAvailableCities] = useState<{ city: string; count: number }[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [detail, setDetail] = useState<PackageSummary | null>(null)
   const [lensTab, setLensTab] = useState<'highlights' | 'jd' | 'qa'>('highlights')
@@ -73,11 +76,13 @@ export function ReviewView({
       const res = await api.fetchPackages({
         decision,
         job_type: jobType,
+        city: cityFilter || undefined,
         ignore_global_filter: ignoreFilter,
       })
       setPackages(res.packages)
       setCampusCount(res.campus_count)
       setInternCount(res.intern_count)
+      setAvailableCities(res.available_cities || [])
       setFilterActive(res.global_filter_active)
       setSelectedId((prev) => {
         if (prev && res.packages.some((p) => p.package_id === prev)) return prev
@@ -88,7 +93,7 @@ export function ReviewView({
     } finally {
       setLoading(false)
     }
-  }, [decision, jobType, ignoreFilter, onToast])
+  }, [decision, jobType, cityFilter, ignoreFilter, onToast])
 
   useEffect(() => {
     void loadList()
@@ -283,7 +288,33 @@ export function ReviewView({
                 { value: '实习', label: '实习', count: internCount },
               ]}
             />
-            <div className="flex items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <div className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-1.5 py-0.5">
+                <MapPin className="h-3 w-3 shrink-0 text-[var(--accent)]" />
+                <select
+                  aria-label="按工作地区筛选"
+                  value={cityFilter}
+                  onChange={(e) => setCityFilter(e.target.value)}
+                  className="max-w-[116px] bg-transparent text-[11px] font-medium text-[var(--text-primary)] outline-none cursor-pointer"
+                >
+                  <option value="">全部地区</option>
+                  {availableCities.map((c) => (
+                    <option key={c.city} value={c.city}>
+                      {c.city} ({c.count})
+                    </option>
+                  ))}
+                </select>
+                {cityFilter && (
+                  <button
+                    type="button"
+                    onClick={() => setCityFilter('')}
+                    title="清除地区筛选"
+                    className="text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    ×
+                  </button>
+                )}
+              </div>
               {(
                 [
                   ['all', '全部'],

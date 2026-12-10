@@ -56,6 +56,7 @@ export interface PackagesResponse {
   applications_count: number
   campus_count: number
   intern_count: number
+  available_cities?: { city: string; count: number }[]
   global_filter_active: boolean
   global_filter_summary: string
 }
@@ -344,11 +345,18 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 }
 
 export const api = {
-  fetchPackages: (params: { decision?: string; job_type?: string; min_score?: number; ignore_global_filter?: boolean } = {}) => {
+  fetchPackages: (params: {
+    decision?: string
+    job_type?: string
+    min_score?: number
+    city?: string
+    ignore_global_filter?: boolean
+  } = {}) => {
     const sp = new URLSearchParams()
     if (params.decision) sp.set('decision', params.decision)
     if (params.job_type) sp.set('job_type', params.job_type)
     if (params.min_score !== undefined) sp.set('min_score', String(params.min_score))
+    if (params.city) sp.set('city', params.city)
     if (params.ignore_global_filter) sp.set('ignore_global_filter', 'true')
     return requestJson<PackagesResponse>(`/api/packages?${sp.toString()}`)
   },
@@ -844,6 +852,80 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ jobs }),
     }),
+
+  fetchSourceAccounts: () =>
+    requestJson<{
+      status: string
+      cdp_available: boolean
+      sync_error?: string
+      platforms: {
+        id: string
+        name: string
+        home_url: string
+        messages_url: string
+        supports_live_scan: boolean
+        description: string
+        job_count: number
+        status: 'logged_in' | 'needs_login' | 'unknown' | 'error'
+        account_name: string
+        unread_count: number
+        invitation_count: number
+        invitations: {
+          hr_name: string
+          company: string
+          job_title: string
+          message: string
+          time: string
+          unread: number
+          is_invitation?: boolean
+          url: string
+        }[]
+        checked_at: string
+        note: string
+      }[]
+    }>('/api/accounts/sources'),
+
+  syncSourceAccounts: (platform?: string) =>
+    requestJson<{
+      status: string
+      cdp_available: boolean
+      sync_error?: string
+      platforms: {
+        id: string
+        name: string
+        home_url: string
+        messages_url: string
+        supports_live_scan: boolean
+        description: string
+        job_count: number
+        status: 'logged_in' | 'needs_login' | 'unknown' | 'error'
+        account_name: string
+        unread_count: number
+        invitation_count: number
+        invitations: {
+          hr_name: string
+          company: string
+          job_title: string
+          message: string
+          time: string
+          unread: number
+          is_invitation?: boolean
+          url: string
+        }[]
+        checked_at: string
+        note: string
+      }[]
+    }>('/api/accounts/sources/sync', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(platform ? { platform } : {}),
+    }),
+
+  openSourceAccount: (platform: string, target: 'messages' | 'home' = 'messages') =>
+    requestJson<{ status: string; platform: string; url: string; ok?: boolean; error?: string }>(
+      `/api/accounts/sources/${encodeURIComponent(platform)}/open?target=${target}`,
+      { method: 'POST' },
+    ),
 }
 
 export interface ResumeDocumentData {
