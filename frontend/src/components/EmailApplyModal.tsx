@@ -92,7 +92,7 @@ export function EmailApplyModal({ packageId, onClose, onSent, onToast }: EmailAp
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 px-4 backdrop-blur-sm"
+      className="fixed inset-x-0 bottom-0 top-13 z-50 flex items-center justify-center bg-black/45 px-4 backdrop-blur-sm"
       onClick={onClose}
     >
       <div

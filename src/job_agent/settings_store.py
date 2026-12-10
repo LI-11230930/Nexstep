@@ -775,7 +775,7 @@ def _parse_resume_with_llm(
     if os.getenv("PYTEST_CURRENT_TEST"):
         return None
     try:
-        from .llm.factory import build_llm_provider
+        from .llm import PromptAsset, build_llm_provider
 
         provider = build_llm_provider(cfg)
     except Exception:  # noqa: BLE001 — fallback cleanly if LLM isn't configured
@@ -784,30 +784,25 @@ def _parse_resume_with_llm(
     system_prompt = (
         "你是严谨的中文简历结构化解析引擎。你必须严格忠于用户提供的简历原文，"
         "严禁编造任何未出现的数字、公司、项目、学校或技能。只返回合法 JSON。"
+        "返回 JSON 必须包含 education(school,college,major,degree,period,graduation_year,core_courses), "
+        "certifications, skills(name,level,category), "
+        "experiences(id,category[internship|project|training],organization,role,period,bullets[id,text,tags,facts]), "
+        "proper_nouns_whitelist, suggested_preferences(major,graduation_year,degree,target_roles,primary_cities)。"
+        "保留所有实习与个人项目经历，不要在学院名后添加国家一流本科专业建设点等宣传头衔。"
     )
-    user_prompt = (
-        "请将以下个人简历全文解析为结构化 JSON，包含以下字段：\n"
-        "{\n"
-        '  "education": {"school": "", "college": "", "major": "", "degree": "", "period": "", "graduation_year": 2027, "core_courses": []},\n'
-        '  "certifications": ["证书1"],\n'
-        '  "skills": [{"name": "技能名", "level": "熟练/掌握/了解", "category": "专业/工具/语言"}],\n'
-        '  "experiences": [\n'
-        '    {"id": "EXP1", "category": "internship|project|training", "organization": "公司或项目名称", "role": "职位或角色", "period": "起止时间", "bullets": [{"id": "B1", "text": "完整事实要点", "tags": ["关键词"], "facts": ["关键数字或成果"]}]}\n'
-        "  ],\n"
-        '  "proper_nouns_whitelist": ["出现的专有名词/产品名/工具名"],\n'
-        '  "suggested_preferences": {"major": "", "graduation_year": 2027, "degree": "", "target_roles": [], "primary_cities": []}\n'
-        "}\n"
-        "要求：\n"
-        "1. 保留所有实习经历、个人/竞赛项目、校园经历，category 只能取 internship、project、training 三者之一；\n"
-        "2. 每条 bullet 必须有全局唯一 id（如 B1, B2, B3...）；\n"
-        "3. 不要在学院名后添加多余宣传头衔（如国家一流本科专业建设点等）。\n\n"
-        f"简历原文：\n{extracted_text[:12000]}"
+    asset = PromptAsset(
+        task="resume_parse",
+        prompt_version="v1.0",
+        recommended_model=cfg.llm.default_model or "gemini-3.8-flash",
+        temperature=0.0,
+        system_instruction=system_prompt,
+        response_schema={"type": "object"},
     )
     try:
         raw = provider.generate_json(
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-            model=cfg.llm.default_model or None,
+            asset=asset,
+            payload={"resume_text": extracted_text[:12000]},
+            model_override=cfg.llm.default_model or None,
         )
         if not isinstance(raw, dict):
             return None

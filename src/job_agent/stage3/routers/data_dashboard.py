@@ -634,7 +634,8 @@ def build_data_dashboard_router(ctx: WorkbenchContext) -> APIRouter:
     @router.post("/api/jobs/parse-text")
     def api_parse_jobs_text(req: ParseJobsTextRequest) -> dict[str, Any]:
         """Parse pasted recruitment digest or single JD into previewable structured job items."""
-        from ...llm.factory import build_llm_provider
+        from ...config import get_code_root
+        from ...llm import build_llm_provider
         from ...sources.manual_ingest import split_summary_post
 
         raw_text = req.raw_text.strip()
@@ -642,15 +643,36 @@ def build_data_dashboard_router(ctx: WorkbenchContext) -> APIRouter:
             raise HTTPException(status_code=400, detail="请先粘贴招聘推文或 JD 文本。")
 
         cur_cfg = load_user_config()
+        prompts_dir = get_code_root() / "prompts"
+        if not prompts_dir.is_dir():
+            prompts_dir = ctx.root / "prompts"
         try:
             llm = build_llm_provider(cur_cfg, project_root=ctx.root)
             parsed = split_summary_post(
                 raw_text=raw_text,
                 llm=llm,
-                prompts_root=ctx.root / "prompts",
+                prompts_root=prompts_dir,
             )
-            return {"status": "ok", "parser": "llm", "jobs": parsed}
-        except (ValueError, RuntimeError, OSError, LookupError) as exc:
+            normalized: list[dict[str, Any]] = []
+            for item in parsed:
+                target = str(item.get("apply_target") or "").strip()
+                is_email = item.get("apply_channel") == "email" or ("@" in target and not target.startswith("http"))
+                normalized.append(
+                    {
+                        "company": str(item.get("company") or ""),
+                        "title": str(item.get("title") or ""),
+                        "cities": list(item.get("cities") or []),
+                        "job_type": str(item.get("job_type") or "校招"),
+                        "url": str(item.get("url") or ("" if is_email else target)),
+                        "email": target if is_email else "",
+                        "deadline": str(item.get("deadline") or ""),
+                        "jd_text": str(item.get("jd_text") or ""),
+                    }
+                )
+            if normalized:
+                return {"status": "ok", "parser": "llm", "jobs": normalized}
+            raise ValueError("模型未识别出有效岗位条目")
+        except Exception as exc:  # noqa: BLE001 — graceful fallback prevents HTTP 500 on API/network errors
             # Graceful heuristic fallback when LLM key is unconfigured or offline
             fallback_jobs: list[dict[str, Any]] = []
             email_match = re.search(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", raw_text)

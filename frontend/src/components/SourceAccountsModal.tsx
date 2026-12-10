@@ -115,7 +115,7 @@ export function SourceAccountsModal({ open, onClose, onToast }: SourceAccountsMo
   )
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm">
+    <div className="fixed inset-x-0 bottom-0 top-13 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-sm">
       <div className="flex max-h-[88vh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--border-strong)] bg-[var(--bg-surface)] shadow-2xl">
         {/* Header */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-3.5">

@@ -510,7 +510,7 @@ export function App() {
             <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
               {/* Custom Spatial TopBar (serves as sole window drag bar in frameless Electron!) */}
               <header
-                className="flex h-13 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5"
+                className="relative z-[60] flex h-13 shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-5"
                 style={{ WebkitAppRegion: isDesktop ? 'drag' : undefined } as React.CSSProperties}
               >
                 <div
