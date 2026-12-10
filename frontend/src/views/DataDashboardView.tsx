@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Search, ShieldCheck, Trash2, RefreshCw, ExternalLink, BarChart3, ChevronDown, ChevronUp, Radar, FilePlus2, UserCheck } from 'lucide-react'
+import { Search, ShieldCheck, Trash2, RefreshCw, ExternalLink, BarChart3, ChevronDown, ChevronUp, Radar, FilePlus2, UserCheck, Sparkles } from 'lucide-react'
 import { graphic, type EChartsCoreOption } from 'echarts/core'
 import { api, type DashboardJobItem, type JobsDashboardResponse } from '../lib/api'
 import { cn, formatShortDate } from '../lib/utils'
@@ -15,6 +15,7 @@ import type { StudioTheme } from '../App'
 interface DataDashboardViewProps {
   onToast: (text: string, tone?: 'ok' | 'error' | 'info') => void
   theme: StudioTheme
+  onOpenPackage?: (packageId: number) => void
 }
 
 const SPECTRUM_VARS = [
@@ -26,7 +27,7 @@ const SPECTRUM_VARS = [
   'var(--text-muted)',
 ]
 
-export function DataDashboardView({ onToast, theme }: DataDashboardViewProps) {
+export function DataDashboardView({ onToast, theme, onOpenPackage }: DataDashboardViewProps) {
   const [data, setData] = useState<JobsDashboardResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [busyAction, setBusyAction] = useState<string | null>(null)
@@ -585,23 +586,53 @@ export function DataDashboardView({ onToast, theme }: DataDashboardViewProps) {
                 )}
               </div>
 
-              <div className="mt-4 flex items-center justify-between border-t border-[var(--border-subtle)] pt-3.5">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  onClick={async () => {
-                    try {
-                      await api.verifyCompany(selectedJob.company, true)
-                      onToast(`已核验「${selectedJob.company}」`, 'ok')
-                      await loadData()
-                    } catch (err) {
-                      onToast(err instanceof Error ? err.message : '核验失败', 'error')
-                    }
-                  }}
-                >
-                  <ShieldCheck className="h-3.5 w-3.5 text-[var(--emerald)]" />
-                  即时背调
-                </Button>
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    variant="signal"
+                    size="sm"
+                    disabled={busyAction !== null}
+                    onClick={async () => {
+                      setBusyAction(`tailor-${selectedJob.id}`)
+                      try {
+                        const res = await api.tailorSingleJob(selectedJob.id)
+                        onToast(
+                          res.already_exists
+                            ? `${selectedJob.company} 已有定制简历，正在前往审阅台`
+                            : `已为 ${selectedJob.company} 生成单页定制简历，正在前往审阅台`,
+                          'ok',
+                        )
+                        await loadData()
+                        if (onOpenPackage && res.package_id) {
+                          onOpenPackage(res.package_id)
+                        }
+                      } catch (err) {
+                        onToast(err instanceof Error ? err.message : '定制简历生成失败', 'error')
+                      } finally {
+                        setBusyAction(null)
+                      }
+                    }}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    {busyAction === `tailor-${selectedJob.id}` ? '定制生成中...' : '生成定制简历'}
+                  </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={async () => {
+                      try {
+                        await api.verifyCompany(selectedJob.company, true)
+                        onToast(`已核验「${selectedJob.company}」`, 'ok')
+                        await loadData()
+                      } catch (err) {
+                        onToast(err instanceof Error ? err.message : '核验失败', 'error')
+                      }
+                    }}
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5 text-[var(--emerald)]" />
+                    即时背调
+                  </Button>
+                </div>
                 {selectedJob.url && (
                   <a
                     href={selectedJob.url}

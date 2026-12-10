@@ -25,7 +25,6 @@ from ..sources.ncss import NcssPublicAdapter
 from ..sources.nowcoder import NowcoderPublicAdapter
 from ..sources.shixiseng import ShixisengPublicAdapter
 from ..sources.zhaopin_public import ZhaopinPublicAdapter
-from ..stage2.matcher import run_match_batch
 from ..stage2.prefilter import select_prefilter_candidates
 from ..stage2.tailor import build_package_for_match
 from ..stage3.digest import build_daily_digest, render_daily_email_html, send_qq_email_digest
@@ -477,20 +476,56 @@ def run_daily_cycle(
                 provider = llm_provider or build_llm_provider(resolved_cfg, project_root=root)
 
                 from ..company_check import filter_and_verify_prefilter_candidates
+                from ..filters import compile_custom_filter
 
                 candidate_jobs, cc_stats = filter_and_verify_prefilter_candidates(
                     db, resolved_cfg, candidates_with_meta, root=root
                 )
 
-                match_stats = run_match_batch(
-                    db=db,
-                    cfg=resolved_cfg,
-                    llm=provider,
-                    prompts_root=resolved_prompts,
-                    candidates=candidate_jobs,
-                    master_version_id=master_id,
-                    profile=profile,
-                )
+                # Deterministic local prefilter scoring only (LLM is reserved strictly for resume tailoring)
+                cf = resolved_cfg.preferences.custom_filter
+                cf_compiled = compile_custom_filter(resolved_cfg) if cf.enabled else None
+                meta_by_id = {int(j["id"]): meta for j, meta in candidates_with_meta}
+                scored_count = 0
+                high_count = 0
+                for j in candidate_jobs:
+                    jid = int(j["id"])
+                    pf_meta = meta_by_id.get(jid)
+                    if cf_compiled is not None:
+                        ev = cf_compiled.evaluate(j)
+                        score_val = max(0, min(100, int(ev["effective_score"])))
+                        reasons = [
+                            f"{h['name']}"
+                            + (
+                                f"+{h['score_delta']}"
+                                if h["score_delta"] > 0
+                                else (str(h["score_delta"]) if h["score_delta"] < 0 else "")
+                            )
+                            for h in ev["hits"]
+                        ] or ["命中自定义初筛规则"]
+                    else:
+                        raw_pf = int(getattr(pf_meta, "priority_score", 70) or 70)
+                        score_val = max(50, min(98, raw_pf))
+                        reasons = list(getattr(pf_meta, "reasons", None) or ["通过本地初筛规则"])
+                    db.insert_match(
+                        job_id=jid,
+                        master_version_id=master_id,
+                        rule_pass=True,
+                        score=score_val,
+                        reasons=reasons,
+                        gaps=[],
+                        strategy={"source": "local_prefilter"},
+                        model="local_prefilter",
+                        prompt_version="prefilter-v1",
+                    )
+                    scored_count += 1
+                    if score_val >= resolved_cfg.scoring.min_score_for_package:
+                        high_count += 1
+                match_stats = {
+                    "scored": scored_count,
+                    "high_score_count": high_count,
+                    "mode": "local_prefilter_only",
+                }
                 pending_pairs = db.get_matches_needing_packages(
                     master_version_id=master_id,
                     min_score=resolved_cfg.scoring.min_score_for_package,
@@ -515,7 +550,7 @@ def run_daily_cycle(
                 stage2_summary = {
                     "skipped": False,
                     "company_check": cc_stats,
-                    "match": {k: v for k, v in match_stats.items() if k != "high_score_match_ids"},
+                    "match": match_stats,
                     "packages_built": built_count,
                 }
         steps["stage2"] = stage2_summary
@@ -632,3 +667,104 @@ def run_daily_cycle(
     except Exception as exc:
         db.finish_run(run_id, status="failed", stats=steps, error_log=str(exc))
         raise
+
+
+def tailor_single_job(
+    db: Database,
+    cfg: UserConfig,
+    *,
+    job_id: int,
+    output_root: Path,
+    prompts_root: Path,
+    root: Path | None = None,
+    llm_provider: LLMProvider | None = None,
+) -> dict[str, Any]:
+    """Build a tailored single-page resume package for a specific user-chosen job using local prefilter score + LLM tailor."""
+    import json
+
+    from ..filters import compile_custom_filter
+
+    resolved_root = (root or get_project_root()).resolve()
+    db.init_schema()
+
+    with db.connect() as conn:
+        existing_pkg = conn.execute(
+            "SELECT id FROM packages WHERE job_id = ? ORDER BY id DESC LIMIT 1",
+            (int(job_id),),
+        ).fetchone()
+        job_row = conn.execute("SELECT * FROM jobs WHERE id = ? LIMIT 1", (int(job_id),)).fetchone()
+
+    if job_row is None:
+        raise LookupError(f"未找到岗位 #{job_id}")
+
+    job_dict = dict(job_row)
+    try:
+        job_dict["cities"] = json.loads(job_dict.get("cities_json") or "[]")
+    except json.JSONDecodeError:
+        job_dict["cities"] = []
+
+    if existing_pkg is not None:
+        return {
+            "status": "ok",
+            "already_exists": True,
+            "package_id": int(existing_pkg["id"]),
+            "company": str(job_dict.get("company") or ""),
+            "title": str(job_dict.get("title") or ""),
+        }
+
+    master_row = db.get_latest_master_version()
+    if master_row is None:
+        raise ValueError("尚未导入个人简历母版，请先在「设置 → 个人简历母版」上传简历。")
+
+    profile = MasterProfile.model_validate_json(master_row["profile_json"])
+    qa_bank = QABank.model_validate_json(master_row["qa_bank_json"])
+    master_id = int(master_row["id"])
+
+    cf = cfg.preferences.custom_filter
+    if cf.enabled:
+        ev = compile_custom_filter(cfg).evaluate(job_dict)
+        score_val = max(0, min(100, int(ev["effective_score"])))
+        reasons = [
+            f"{h['name']}"
+            + (f"+{h['score_delta']}" if h["score_delta"] > 0 else (str(h["score_delta"]) if h["score_delta"] < 0 else ""))
+            for h in ev["hits"]
+        ] or ["手工选定定制简历"]
+    else:
+        score_val = 80
+        reasons = ["手工选定定制简历"]
+
+    match_id = db.insert_match(
+        job_id=int(job_id),
+        master_version_id=master_id,
+        rule_pass=True,
+        score=score_val,
+        reasons=reasons,
+        gaps=[],
+        strategy={"source": "local_prefilter"},
+        model="local_prefilter",
+        prompt_version="prefilter-v1",
+    )
+    with db.connect() as conn:
+        match_row = dict(conn.execute("SELECT * FROM matches WHERE id = ?", (match_id,)).fetchone())
+
+    provider = llm_provider or build_llm_provider(cfg, project_root=resolved_root)
+    pkg_res = build_package_for_match(
+        db=db,
+        cfg=cfg,
+        llm=provider,
+        prompts_root=prompts_root,
+        output_root=output_root,
+        job=job_dict,
+        match_row=match_row,
+        master_version_id=master_id,
+        profile=profile,
+        qa_bank=qa_bank,
+    )
+    return {
+        "status": "ok",
+        "already_exists": False,
+        "package_id": int(pkg_res["package_id"]),
+        "score": score_val,
+        "company": str(job_dict.get("company") or ""),
+        "title": str(job_dict.get("title") or ""),
+    }

@@ -396,16 +396,7 @@ export function ReviewView({
                     </div>
                   </div>
                 </div>
-                <div className="flex flex-col items-end gap-1 shrink-0">
-                  <ScoreRing score={activePkg.score} size={48} strokeWidth={3.6} />
-                  {activePkg.ai_score !== undefined &&
-                    activePkg.custom_rule_score !== undefined &&
-                    activePkg.ai_score !== activePkg.score && (
-                      <span className="font-mono-num text-[10px] text-[var(--text-muted)] whitespace-nowrap">
-                        AI {activePkg.ai_score} · 规则 {activePkg.custom_rule_score}
-                      </span>
-                    )}
-                </div>
+                <ScoreRing score={activePkg.score} size={48} strokeWidth={3.6} />
               </div>
 
               {/* Company Verification Strip */}

@@ -11,6 +11,7 @@ import {
   Copy,
   ChevronDown,
   ChevronUp,
+  MoreHorizontal,
 } from 'lucide-react'
 import { api, type ApplicationItem } from '../lib/api'
 import { cn, formatChannelLabel } from '../lib/utils'
@@ -46,6 +47,7 @@ export function QueueView({ onToast }: QueueViewProps) {
   const [emailPkgId, setEmailPkgId] = useState<number | null>(null)
   const [quickFields, setQuickFields] = useState<{ key: string; label: string; value: string }[]>([])
   const [showQuickCopy, setShowQuickCopy] = useState(true)
+  const [moreToolsOpen, setMoreToolsOpen] = useState(false)
 
   // Safe semi-auto HR outreach panel state (Boss直聘 / 智联招聘 via CDP)
   const [outreachOpen, setOutreachOpen] = useState(false)
@@ -181,36 +183,52 @@ export function QueueView({ onToast }: QueueViewProps) {
                 { value: '实习', label: '实习' },
               ]}
             />
-            <Button
-              variant="outline"
-              size="xs"
-              onClick={async () => {
-                try {
-                  const res = await api.prepareDelivery()
-                  onToast(`已整理 ${res.prepared_count} 份投递包目录`, 'ok')
-                } catch (err) {
-                  onToast(err instanceof Error ? err.message : '整理失败', 'error')
-                }
-              }}
-            >
-              <PackageCheck className="h-3.5 w-3.5" />
-              整理投递包
-            </Button>
-            <Button
-              variant="secondary"
-              size="xs"
-              onClick={async () => {
-                try {
-                  const res = await api.exportAutofill()
-                  onToast(`已导出自动填表配置（覆盖 ${res.basic_fields_filled ?? 0} 个字段）`, 'ok')
-                } catch (err) {
-                  onToast(err instanceof Error ? err.message : '导出失败', 'error')
-                }
-              }}
-            >
-              <FileOutput className="h-3.5 w-3.5" />
-              导出填表 JSON
-            </Button>
+            <div className="relative">
+              <Button
+                variant="outline"
+                size="xs"
+                onClick={() => setMoreToolsOpen((v) => !v)}
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" />
+                更多工具
+              </Button>
+              {moreToolsOpen && (
+                <div className="absolute right-0 top-full z-30 mt-1.5 w-44 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-1.5 shadow-xl backdrop-blur-xl">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setMoreToolsOpen(false)
+                      try {
+                        const res = await api.prepareDelivery()
+                        onToast(`已整理 ${res.prepared_count} 份投递包目录`, 'ok')
+                      } catch (err) {
+                        onToast(err instanceof Error ? err.message : '整理失败', 'error')
+                      }
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-2)] cursor-pointer"
+                  >
+                    <PackageCheck className="h-3.5 w-3.5 text-[var(--accent)]" />
+                    整理投递包目录
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setMoreToolsOpen(false)
+                      try {
+                        const res = await api.exportAutofill()
+                        onToast(`已导出自动填表配置（覆盖 ${res.basic_fields_filled ?? 0} 个字段）`, 'ok')
+                      } catch (err) {
+                        onToast(err instanceof Error ? err.message : '导出失败', 'error')
+                      }
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] hover:bg-[var(--bg-surface-2)] cursor-pointer"
+                  >
+                    <FileOutput className="h-3.5 w-3.5 text-[var(--emerald)]" />
+                    导出填表 JSON
+                  </button>
+                </div>
+              )}
+            </div>
             <Button
               variant="signal"
               size="xs"

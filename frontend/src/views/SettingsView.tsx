@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Save, Cpu, SlidersHorizontal, ShieldCheck, BellRing, Palette, Mail, Cloud, Keyboard, Settings2 } from 'lucide-react'
+import { Save, Cpu, SlidersHorizontal, ShieldCheck, BellRing, Palette, Mail, Cloud, Keyboard, Settings2, FileText, Filter } from 'lucide-react'
 import { api, type AppSettingsPayload } from '../lib/api'
 import { cn } from '../lib/utils'
 import { Badge } from '../components/ui/Badge'
@@ -31,14 +31,17 @@ interface SettingsViewProps {
   onOpenOnboarding?: () => void
   onResetClosePref?: () => void
   onSettingsUpdated?: (next: AppSettingsPayload) => void
+  initialSection?: SettingsSection
 }
 
-type SettingsSection =
+export type SettingsSection =
   | 'general'
   | 'appearance'
   | 'shortcuts'
   | 'llm'
   | 'preferences'
+  | 'master'
+  | 'rules'
   | 'company'
   | 'relay'
   | 'notify'
@@ -124,9 +127,16 @@ export function SettingsView({
   onOpenOnboarding,
   onResetClosePref,
   onSettingsUpdated,
+  initialSection,
 }: SettingsViewProps) {
   const [data, setData] = useState<AppSettingsPayload | null>(null)
-  const [section, setSection] = useState<SettingsSection>('llm')
+  const [section, setSection] = useState<SettingsSection>(initialSection || 'llm')
+
+  useEffect(() => {
+    if (initialSection) {
+      setSection(initialSection)
+    }
+  }, [initialSection])
   const [saving, setSaving] = useState(false)
   const [dirty, setDirty] = useState(false)
 
@@ -330,6 +340,8 @@ export function SettingsView({
       group: 'AI 与求职引擎',
       items: [
         { id: 'llm', label: 'AI 模型', icon: Cpu },
+        { id: 'master', label: '个人简历母版', icon: FileText },
+        { id: 'rules', label: '初筛打分规则', icon: Filter },
         { id: 'preferences', label: '求职偏好', icon: SlidersHorizontal },
         { id: 'company', label: '企业背调', icon: ShieldCheck },
       ],
@@ -353,7 +365,7 @@ export function SettingsView({
   const selectedKeyMasked =
     selectedPreset?.api_key_masked ?? (primaryProvider === activeSavedProvider ? data?.llm?.api_key_masked : '')
 
-  const instantSection = section === 'general' || section === 'appearance' || section === 'shortcuts'
+  const instantSection = section === 'general' || section === 'appearance' || section === 'shortcuts' || section === 'master'
 
   return (
     <div className="mx-auto flex h-full w-full max-w-[1040px] flex-col gap-3.5 overflow-hidden">
@@ -568,96 +580,102 @@ export function SettingsView({
           </div>
         )}
 
-        {/* AI 与求职引擎：求职偏好（基础画像 + 自定义筛选规则合并） */}
+        {/* AI 与求职引擎：求职画像与投递城市偏好 */}
         {section === 'preferences' && (
-          <div className="space-y-6">
-            <div className="space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">求职画像与投递城市偏好</h2>
-                  <p className="text-[12px] text-[var(--text-secondary)]">用于初筛打分、岗位城市匹配与简历关键词重排</p>
-                </div>
-                <Badge tone={data?.master?.loaded ? 'pass' : 'warn'}>
-                  {data?.master?.loaded ? `Master ${data.master.version_tag}` : '尚未导入 Master 简历'}
-                </Badge>
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h2 className="text-[16px] font-semibold text-[var(--text-primary)]">求职画像与投递城市偏好</h2>
+                <p className="text-[12px] text-[var(--text-secondary)]">用于本地初筛打分、岗位城市匹配与定制简历关键词重排</p>
               </div>
-
-              <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
-                <div>
-                  <label className="text-[11.5px] text-[var(--text-muted)]">专业 / 核心方向</label>
-                  <input
-                    value={major}
-                    onChange={(e) => { setMajor(e.target.value); setDirty(true) }}
-                    placeholder="例如：信息管理与信息系统"
-                    className="mt-1 h-9 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent-border)] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-[11.5px] text-[var(--text-muted)]">预计毕业年份</label>
-                  <input
-                    type="number"
-                    value={gradYear}
-                    onChange={(e) => { setGradYear(Number(e.target.value)); setDirty(true) }}
-                    className="mt-1 h-9 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 font-mono-num text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent-border)] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-[11.5px] text-[var(--text-muted)]">首选目标城市（逗号分隔）</label>
-                  <input
-                    value={primaryCities}
-                    onChange={(e) => { setPrimaryCities(e.target.value); setDirty(true) }}
-                    placeholder="北京, 上海, 深圳"
-                    className="mt-1 h-9 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent-border)] focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="text-[11.5px] text-[var(--text-muted)]">备选城市（逗号分隔）</label>
-                  <input
-                    value={secondaryCities}
-                    onChange={(e) => { setSecondaryCities(e.target.value); setDirty(true) }}
-                    placeholder="杭州, 成都, 广州"
-                    className="mt-1 h-9 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent-border)] focus:outline-none"
-                  />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="text-[11.5px] text-[var(--text-muted)]">全局排除关键词（逗号分隔）</label>
-                  <input
-                    value={excludedKws}
-                    onChange={(e) => { setExcludedKws(e.target.value); setDirty(true) }}
-                    placeholder="销售, 电销, 驻场"
-                    className="mt-1 h-9 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent-border)] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <MasterResumeUploadCard
-                master={data?.master}
-                onUploaded={async () => {
-                  await load()
-                }}
-                onToast={onToast}
-              />
+              <Badge tone={data?.master?.loaded ? 'pass' : 'warn'}>
+                {data?.master?.loaded ? `Master ${data.master.version_tag}` : '尚未导入 Master 简历'}
+              </Badge>
             </div>
 
-            <div className="border-t border-[var(--border-subtle)] pt-5">
-              <FilterRulesPanel
-                cfEnabled={cfEnabled}
-                setCfEnabled={setCfEnabled}
-                cfMode={cfMode}
-                setCfMode={setCfMode}
-                cfBaseScore={cfBaseScore}
-                setCfBaseScore={setCfBaseScore}
-                cfMinScore={cfMinScore}
-                setCfMinScore={setCfMinScore}
-                cfRules={cfRules}
-                setCfRules={setCfRules}
-                recommendedRules={RECOMMENDED_FILTER_RULES}
-                fieldOptions={FIELD_OPTIONS}
-                actionOptions={ACTION_OPTIONS}
-                setDirty={setDirty}
-                onToast={onToast}
-              />
+            <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+              <div>
+                <label className="text-[11.5px] text-[var(--text-muted)]">专业 / 核心方向</label>
+                <input
+                  value={major}
+                  onChange={(e) => { setMajor(e.target.value); setDirty(true) }}
+                  placeholder="例如：信息管理与信息系统"
+                  className="mt-1 h-9 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent-border)] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="text-[11.5px] text-[var(--text-muted)]">预计毕业年份</label>
+                <input
+                  type="number"
+                  value={gradYear}
+                  onChange={(e) => { setGradYear(Number(e.target.value)); setDirty(true) }}
+                  className="mt-1 h-9 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 font-mono-num text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent-border)] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="text-[11.5px] text-[var(--text-muted)]">首选目标城市（逗号分隔）</label>
+                <input
+                  value={primaryCities}
+                  onChange={(e) => { setPrimaryCities(e.target.value); setDirty(true) }}
+                  placeholder="北京, 上海, 深圳"
+                  className="mt-1 h-9 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent-border)] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="text-[11.5px] text-[var(--text-muted)]">备选城市（逗号分隔）</label>
+                <input
+                  value={secondaryCities}
+                  onChange={(e) => { setSecondaryCities(e.target.value); setDirty(true) }}
+                  placeholder="杭州, 成都, 广州"
+                  className="mt-1 h-9 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent-border)] focus:outline-none"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="text-[11.5px] text-[var(--text-muted)]">全局排除关键词（逗号分隔）</label>
+                <input
+                  value={excludedKws}
+                  onChange={(e) => { setExcludedKws(e.target.value); setDirty(true) }}
+                  placeholder="销售, 电销, 驻场"
+                  className="mt-1 h-9 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 text-[12.5px] text-[var(--text-primary)] focus:border-[var(--accent-border)] focus:outline-none"
+                />
+              </div>
             </div>
+          </div>
+        )}
+
+        {/* 独立「个人简历母版」页 */}
+        {section === 'master' && (
+          <div className="space-y-4">
+            <MasterResumeUploadCard
+              master={data?.master}
+              onUploaded={async () => {
+                await load()
+              }}
+              onToast={onToast}
+            />
+          </div>
+        )}
+
+        {/* 独立「初筛打分规则」页 */}
+        {section === 'rules' && (
+          <div className="space-y-4">
+            <FilterRulesPanel
+              cfEnabled={cfEnabled}
+              setCfEnabled={setCfEnabled}
+              cfMode={cfMode}
+              setCfMode={setCfMode}
+              cfBaseScore={cfBaseScore}
+              setCfBaseScore={setCfBaseScore}
+              cfMinScore={cfMinScore}
+              setCfMinScore={setCfMinScore}
+              cfRules={cfRules}
+              setCfRules={setCfRules}
+              recommendedRules={RECOMMENDED_FILTER_RULES}
+              fieldOptions={FIELD_OPTIONS}
+              actionOptions={ACTION_OPTIONS}
+              setDirty={setDirty}
+              onToast={onToast}
+            />
           </div>
         )}
 

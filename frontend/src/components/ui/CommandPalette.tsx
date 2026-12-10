@@ -53,6 +53,7 @@ interface CommandPaletteProps {
   open: boolean
   onClose: () => void
   onNavigate: (tab: NavTab) => void
+  onOpenSettingsSection?: (sec: 'master' | 'rules' | 'relay' | 'appearance' | 'shortcuts') => void
   onGoHub?: () => void
   onSelectPackage?: (packageId: number) => void
   onQuickAction: (action: QuickActionKind) => void
@@ -65,6 +66,7 @@ export function CommandPalette({
   open,
   onClose,
   onNavigate,
+  onOpenSettingsSection,
   onGoHub,
   onSelectPackage,
   onQuickAction,
@@ -117,8 +119,16 @@ export function CommandPalette({
       { id: 'nav-data', label: '岗位大盘', hint: '动态筛选趋势图表、按公司折叠浏览与详情抽屉', group: '页面切换', shortcut: shortcuts.nav_data, icon: Database, run: () => onNavigate('data') },
       { id: 'nav-queue', label: '投递队列', hint: '四列 Kanban 与 Edge 一键直达', group: '页面切换', shortcut: shortcuts.nav_queue, icon: Kanban, run: () => onNavigate('queue') },
       { id: 'nav-insights', label: '复盘洞察', hint: '转化漏斗、临期预警与策略调优', group: '页面切换', shortcut: shortcuts.nav_insights, icon: TrendingUp, run: () => onNavigate('insights') },
-      { id: 'nav-inbox', label: '消息中心', hint: '系统提醒与每日摘要', group: '页面切换', shortcut: shortcuts.nav_inbox, icon: Bell, run: () => onNavigate('inbox') },
-      { id: 'nav-settings', label: '引擎配置 · 系统设置', hint: 'AI 模型、筛选规则、云端同步与快捷键', group: '页面切换', shortcut: shortcuts.nav_settings, icon: Settings, run: () => onNavigate('settings') },
+      { id: 'nav-inbox', label: '消息中心 · HR 邀请', hint: '系统提醒、每日摘要与各平台账号/HR 投递邀请', group: '页面切换', shortcut: shortcuts.nav_inbox, icon: Bell, run: () => onNavigate('inbox') },
+      { id: 'nav-settings', label: '引擎配置 · 系统设置', hint: 'AI 模型、简历母版、初筛规则、云端同步与快捷键', group: '页面切换', shortcut: shortcuts.nav_settings, icon: Settings, run: () => onNavigate('settings') },
+      ...(onOpenSettingsSection
+        ? [
+            { id: 'sec-master', label: '上传 / 管理个人简历母版（PDF 批量导入）', hint: '直达 设置 → 个人简历母版', group: '快捷操作' as const, icon: FileCheck2, run: () => onOpenSettingsSection('master') },
+            { id: 'sec-rules', label: '配置本地初筛打分规则', hint: '直达 设置 → 初筛打分规则', group: '快捷操作' as const, icon: Settings, run: () => onOpenSettingsSection('rules') },
+            { id: 'sec-relay', label: '云端同步与手机扫码直达二维码', hint: '直达 设置 → 云端同步', group: '快捷操作' as const, icon: CloudUpload, run: () => onOpenSettingsSection('relay') },
+            { id: 'sec-appearance', label: '切换外观主题 / 舒心大字模式', hint: '直达 设置 → 外观', group: '快捷操作' as const, icon: Palette, run: () => onOpenSettingsSection('appearance') },
+          ]
+        : []),
 
       { id: 'act-sync-all', label: '全源深度采岗', hint: '同步腾讯/网易/GiveMeOC/公开源全部岗位', group: '快捷操作', icon: Radar, run: () => onQuickAction('sync_all') },
       { id: 'act-relay-push', label: '立即加密推送到云端中继', hint: 'AES-256-GCM 加密推送待审岗位至手机审阅端', group: '快捷操作', icon: CloudUpload, run: () => onQuickAction('relay_push') },
@@ -154,7 +164,7 @@ export function CommandPalette({
       })
     }
     return base
-  }, [onGoHub, onNavigate, onQuickAction, onSelectPalette, onToggleTheme, shortcuts, theme])
+  }, [onGoHub, onNavigate, onOpenSettingsSection, onQuickAction, onSelectPalette, onToggleTheme, shortcuts, theme])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -191,7 +201,7 @@ export function CommandPalette({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 backdrop-blur-md pt-[13vh] px-4"
+      className="fixed inset-x-0 bottom-0 top-13 z-50 flex items-start justify-center bg-black/50 backdrop-blur-md pt-[10vh] px-4"
       onClick={onClose}
     >
       <div

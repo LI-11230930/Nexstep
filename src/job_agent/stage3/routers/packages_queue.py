@@ -148,10 +148,27 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
     def api_package_detail(package_id: int) -> dict[str, Any]:
         from ...company_check import normalize_company_key
         from ...company_logo import list_cached_logo_stems
+        from ...filters import compile_custom_filter
 
         detail = db.get_package_detail(package_id)
         if detail is None:
             raise HTTPException(status_code=404, detail="Package not found")
+        cur_cfg = load_user_config()
+        if cur_cfg.preferences.custom_filter.enabled:
+            compiled = compile_custom_filter(cur_cfg)
+            if compiled.active_rules:
+                ev = compiled.evaluate(detail)
+                detail["score"] = int(ev["effective_score"])
+                detail["custom_rule_score"] = int(ev["custom_score"])
+                detail["custom_rule_hits"] = [
+                    f"{h['name']}"
+                    + (
+                        f"+{h['score_delta']}"
+                        if h["score_delta"] > 0
+                        else (str(h["score_delta"]) if h["score_delta"] < 0 else "")
+                    )
+                    for h in ev["hits"]
+                ]
         comp_name = str(detail.get("company") or "")
         cc_rec = db.get_company_verification(normalize_company_key(comp_name))
         detail["company_logo_url"] = ctx.resolve_item_logo_url(
@@ -297,11 +314,22 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
     ) -> dict[str, Any]:
         from ...company_check import normalize_company_key
         from ...company_logo import list_cached_logo_stems
+        from ...filters import compile_custom_filter
 
         apps = db.list_applications(status=status, job_type=job_type, limit=200)
+        cur_cfg = load_user_config()
+        cf_compiled = (
+            compile_custom_filter(cur_cfg)
+            if cur_cfg.preferences.custom_filter.enabled
+            else None
+        )
+        has_active_rules = bool(cf_compiled and cf_compiled.active_rules)
         cc_map = db.list_company_verifications_map()
         cached_stems = list_cached_logo_stems(logo_cache_dir)
         for item in apps:
+            if has_active_rules and cf_compiled is not None:
+                ev = cf_compiled.evaluate(item)
+                item["score"] = int(ev["effective_score"])
             comp_name = str(item.get("company") or "")
             cc_rec = cc_map.get(normalize_company_key(comp_name))
             item["company_logo_url"] = ctx.resolve_item_logo_url(
@@ -1086,5 +1114,30 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
             send_resume_when_allowed=send_resume,
             daily_cap=daily_cap,
         )
+
+    @router.post("/api/jobs/{job_id}/tailor")
+    def api_tailor_single_job(job_id: int) -> dict[str, Any]:
+        from ...config import get_code_root
+        from ...stage5.daily_cycle import tailor_single_job
+
+        cur_cfg = load_user_config()
+        prompts_dir = get_code_root() / "prompts"
+        if not prompts_dir.is_dir():
+            prompts_dir = ctx.root / "prompts"
+        try:
+            return tailor_single_job(
+                db,
+                cur_cfg,
+                job_id=job_id,
+                output_root=resolved_output,
+                prompts_root=prompts_dir,
+                root=ctx.root,
+            )
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"定制简历生成失败：{exc}") from exc
 
     return router

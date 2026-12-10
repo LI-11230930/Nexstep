@@ -194,6 +194,11 @@ describe('Job-auto Frontend Workbench', () => {
     // Switch across grouped left-sidebar sections cleanly without crashing
     fireEvent.click(screen.getByRole('button', { name: /^求职偏好$/ }))
     expect(screen.getByDisplayValue('计算机科学')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /^个人简历母版$/ }))
+    expect(screen.getByText(/批量上传简历/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /^初筛打分规则$/ }))
     expect(screen.getByText(/最低展示阈值分/)).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /^企业背调$/ }))

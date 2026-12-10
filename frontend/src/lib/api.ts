@@ -926,6 +926,16 @@ export const api = {
       `/api/accounts/sources/${encodeURIComponent(platform)}/open?target=${target}`,
       { method: 'POST' },
     ),
+
+  tailorSingleJob: (jobId: number) =>
+    requestJson<{
+      status: string
+      already_exists: boolean
+      package_id: number
+      score?: number
+      company: string
+      title: string
+    }>(`/api/jobs/${jobId}/tailor`, { method: 'POST' }),
 }
 
 export interface ResumeDocumentData {

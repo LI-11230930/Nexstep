@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import { BellRing, CheckCheck, ArrowRight } from 'lucide-react'
+import { BellRing, CheckCheck, ArrowRight, UserCheck } from 'lucide-react'
 import { api, type NotificationItem } from '../lib/api'
 import { cn, formatShortDate } from '../lib/utils'
 import { Badge } from '../components/ui/Badge'
 import { Button } from '../components/ui/Button'
+import { SourceAccountsModal } from '../components/SourceAccountsModal'
 import type { NavTab } from '../components/ui/CommandPalette'
 
 interface InboxViewProps {
@@ -18,6 +19,7 @@ export function InboxView({ onToast, onNavigate, onUnreadChange }: InboxViewProp
   const [items, setItems] = useState<NotificationItem[]>([])
   const [unread, setUnread] = useState(0)
   const [loading, setLoading] = useState(true)
+  const [accountsOpen, setAccountsOpen] = useState(false)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -69,7 +71,11 @@ export function InboxView({ onToast, onNavigate, onUnreadChange }: InboxViewProp
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="signal" size="xs" onClick={() => setAccountsOpen(true)}>
+            <UserCheck className="h-3.5 w-3.5" />
+            账号与 HR 邀请
+          </Button>
           <Button
             variant="outline"
             size="xs"
@@ -148,6 +154,11 @@ export function InboxView({ onToast, onNavigate, onUnreadChange }: InboxViewProp
           </div>
         )}
       </div>
+      <SourceAccountsModal
+        open={accountsOpen}
+        onClose={() => setAccountsOpen(false)}
+        onToast={onToast}
+      />
     </div>
   )
 }

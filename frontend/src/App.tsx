@@ -128,6 +128,7 @@ export function App() {
   })
   const [activeTab, setActiveTab] = useState<NavTab>(() => parseTabFromHash() ?? 'today')
   const [focusPackageId, setFocusPackageId] = useState<number | null>(null)
+  const [settingsSection, setSettingsSection] = useState<'master' | 'rules' | 'relay' | 'appearance' | 'shortcuts' | undefined>(undefined)
   const [cmdOpen, setCmdOpen] = useState(false)
   const { shortcuts } = useShortcuts()
   const [toasts, setToasts] = useState<ToastMessage[]>([])
@@ -784,7 +785,16 @@ export function App() {
                             onFocusPackageConsumed={() => setFocusPackageId(null)}
                           />
                         )}
-                        {activeTab === 'data' && <DataDashboardView onToast={addToast} theme={theme} />}
+                        {activeTab === 'data' && (
+                          <DataDashboardView
+                            onToast={addToast}
+                            theme={theme}
+                            onOpenPackage={(pkgId) => {
+                              setFocusPackageId(pkgId)
+                              navigateTab('review')
+                            }}
+                          />
+                        )}
                         {activeTab === 'queue' && <QueueView onToast={addToast} />}
                         {activeTab === 'insights' && (
                           <InsightsView
@@ -809,6 +819,7 @@ export function App() {
                             onPaletteChange={handlePaletteChange}
                             fontScale={fontScale}
                             onFontScaleChange={handleFontScaleChange}
+                            initialSection={settingsSection}
                             onOpenOnboarding={() => setStage('onboarding_settings')}
                             onResetClosePref={() => void handleResetClosePref()}
                             onSettingsUpdated={(next) => {
@@ -892,6 +903,10 @@ export function App() {
             open={cmdOpen}
             onClose={() => setCmdOpen(false)}
             onNavigate={navigateTab}
+            onOpenSettingsSection={(sec) => {
+              setSettingsSection(sec)
+              navigateTab('settings')
+            }}
             onGoHub={openHub}
             onSelectPackage={(pkgId) => {
               setFocusPackageId(pkgId)
