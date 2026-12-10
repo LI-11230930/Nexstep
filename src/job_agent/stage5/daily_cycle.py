@@ -16,7 +16,11 @@ from ..master import MasterProfile, QABank
 from ..notifications import dispatch_notification
 from ..progress import update_progress_artifacts
 from ..sources.campus_site_readonly import CampusSiteReadonlyAdapter
-from ..sources.edge_takeover import collect_from_open_edge_cdp, collect_portal_sweep_cdp
+from ..sources.edge_takeover import (
+    collect_from_open_edge_cdp,
+    collect_portal_sweep_cdp,
+    collect_zhipin_sweep_cdp,
+)
 from ..sources.ncss import NcssPublicAdapter
 from ..sources.nowcoder import NowcoderPublicAdapter
 from ..sources.shixiseng import ShixisengPublicAdapter
@@ -196,9 +200,17 @@ def run_all_detected_sources_sync(
         except (OSError, ValueError) as exc:
             step["errors"].append(f"local_csv: {exc}")
 
-    # 3. Auto-detect Edge CDP 9222 logged-in tabs (Boss直聘 / 智联 / 网申页)
-    edge_res = _run_edge_takeover_step(db, cdp_url=cdp_url, edge_sweep=False)
-    if edge_res.get("cdp_available"):
+    # 3. Auto-detect Edge CDP 9222 logged-in tabs + Boss直聘 sweep
+    edge_res = _run_edge_takeover_step(
+        db,
+        cdp_url=cdp_url,
+        snapshot_dir=base_root / "data" / "inbox",
+        edge_sweep=False,
+        cfg=cfg,
+        root=base_root,
+        auto_launch_cdp=True,
+    )
+    if edge_res.get("active") or edge_res.get("cdp_available"):
         detected.append("edge_cdp_tabs")
         step["sources"]["edge_cdp_tabs"] = edge_res
 
@@ -238,11 +250,41 @@ def _run_edge_takeover_step(
     edge_sweep: bool = False,
     max_scrolls: int = 12,
     max_pages: int = 2,
+    cfg: UserConfig | None = None,
+    root: Path | None = None,
+    auto_launch_cdp: bool = True,
 ) -> dict[str, Any]:
-    """Capture jobs from open Edge 9222 CDP tabs (and optional portal sweep) when available."""
-    if not _probe_edge_cdp(cdp_url):
+    """Capture jobs from Edge 9222 CDP tabs + Boss直聘 polite sweep (auto-launching persistent Edge if needed)."""
+    import os
+    import time
+
+    resolved_root = (root or get_project_root()).resolve()
+    cdp_ready = _probe_edge_cdp(cdp_url)
+    auto_launched = False
+    if (
+        not cdp_ready
+        and auto_launch_cdp
+        and not os.getenv("PYTEST_CURRENT_TEST")
+        and (resolved_root / "local" / "edge_profile").is_dir()
+    ):
+        from ..launcher import launch_cdp_browser
+
+        launch_res = launch_cdp_browser(
+            url="https://www.zhipin.com/web/geek/jobs?experience=108",
+            root=resolved_root,
+        )
+        if launch_res.get("ok"):
+            auto_launched = True
+            for _ in range(16):
+                time.sleep(0.5)
+                if _probe_edge_cdp(cdp_url):
+                    cdp_ready = True
+                    break
+
+    if not cdp_ready:
         return {
             "active": False,
+            "cdp_available": False,
             "skipped": True,
             "cdp_url": cdp_url,
             "reason": "edge_cdp_not_detected",
@@ -255,14 +297,22 @@ def _run_edge_takeover_step(
 
     step: dict[str, Any] = {
         "active": True,
+        "cdp_available": True,
+        "auto_launched": auto_launched,
         "skipped": False,
         "cdp_url": cdp_url,
         "tabs_extracted": 0,
         "tabs_inserted": 0,
         "tabs_updated": 0,
+        "zhipin_extracted": 0,
+        "zhipin_inserted": 0,
+        "zhipin_updated": 0,
+        "zhipin_gated": False,
         "sweep_extracted": 0,
         "sweep_inserted": 0,
         "sweep_updated": 0,
+        "inserted": 0,
+        "updated": 0,
         "errors": [],
     }
     try:
@@ -272,7 +322,7 @@ def _run_edge_takeover_step(
             save_snapshot_dir=snapshot_dir,
             max_scrolls=max_scrolls,
             max_pages=max_pages,
-            exclude_social=True,
+            exclude_social=False,
         )
         tab_jobs = tab_res.get("jobs") or []
         counts = db.upsert_jobs(tab_jobs)
@@ -282,6 +332,35 @@ def _run_edge_takeover_step(
         step["tabs_updated"] = counts["updated"]
     except (PlaywrightError, httpx.HTTPError, OSError, RuntimeError, ValueError) as exc:
         step["errors"].append(f"takeover_tabs: {exc}")
+
+    # Always perform a polite Boss直聘 campus/intern sweep over the active CDP session
+    resolved_cfg = cfg or load_user_config()
+    zp_ins = 0
+    zp_upd = 0
+
+    def _on_zp_batch(batch_jobs: list[dict[str, Any]]) -> None:
+        nonlocal zp_ins, zp_upd
+        c = db.upsert_jobs(batch_jobs)
+        zp_ins += c["inserted"]
+        zp_upd += c["updated"]
+
+    try:
+        zp_res = collect_zhipin_sweep_cdp(
+            cdp_url=cdp_url,
+            keywords=list(resolved_cfg.profile.target_roles or []) or [resolved_cfg.profile.major or "管培生"],
+            cities=list(resolved_cfg.preferences.primary_cities or []) or ["全国"],
+            save_snapshot_dir=snapshot_dir,
+            max_queries=3,
+            max_scrolls=min(max_scrolls, 5),
+            on_batch=_on_zp_batch,
+        )
+        step["zhipin_queries"] = zp_res.get("queries") or []
+        step["zhipin_extracted"] = len(zp_res.get("jobs") or [])
+        step["zhipin_inserted"] = zp_ins
+        step["zhipin_updated"] = zp_upd
+        step["zhipin_gated"] = bool(zp_res.get("gated"))
+    except (PlaywrightError, httpx.HTTPError, OSError, RuntimeError, ValueError) as exc:
+        step["errors"].append(f"zhipin_sweep: {exc}")
 
     if edge_sweep:
         ins = 0
@@ -309,6 +388,8 @@ def _run_edge_takeover_step(
         except (PlaywrightError, httpx.HTTPError, OSError, RuntimeError, ValueError) as exc:
             step["errors"].append(f"takeover_sweep: {exc}")
 
+    step["inserted"] = step["tabs_inserted"] + step["zhipin_inserted"] + step["sweep_inserted"]
+    step["updated"] = step["tabs_updated"] + step["zhipin_updated"] + step["sweep_updated"]
     return step
 
 
@@ -358,6 +439,9 @@ def run_daily_cycle(
                 cdp_url=cdp_url,
                 snapshot_dir=root / "data" / "inbox",
                 edge_sweep=edge_sweep,
+                cfg=resolved_cfg,
+                root=root,
+                auto_launch_cdp=True,
             )
         else:
             steps["edge_takeover"] = {"skipped": True}

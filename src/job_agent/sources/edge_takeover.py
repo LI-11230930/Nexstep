@@ -65,13 +65,13 @@ _EXTRACT_DOM_JS = """
   const url = window.location.href;
   const rows = [];
   if (site === 'zhipin') {
-    document.querySelectorAll('.job-card-wrapper, li.job-card-box').forEach((el) => {
-      const a = el.querySelector('a.job-name, a.job-title, a[href*="job_detail"]');
-      const title = clean(a?.textContent || el.querySelector('.job-name')?.textContent);
-      const company = clean(el.querySelector('.company-name a, .company-name, .boss-name')?.textContent);
-      const city = clean(el.querySelector('.job-area, .company-location')?.textContent);
+    document.querySelectorAll('.job-card-wrapper, li.job-card-box, .job-card-box').forEach((el) => {
+      const a = el.querySelector('a.job-name, a.job-title, a.job-card-left, a[href*="job_detail"]');
+      const title = clean(a?.textContent || el.querySelector('.job-name, .job-title')?.textContent);
+      const company = clean(el.querySelector('.company-name a, .company-name, .boss-name, [class*="company-name"]')?.textContent);
+      const city = clean(el.querySelector('.job-area, .company-location, .job-area-wrapper')?.textContent);
       const salary = clean(el.querySelector('.salary, .job-salary')?.textContent);
-      const tags = Array.from(el.querySelectorAll('.tag-list li, .job-tag, ul li'))
+      const tags = Array.from(el.querySelectorAll('.tag-list li, .job-tag, .job-card-footer li, ul li'))
         .map((t) => clean(t.textContent)).filter(Boolean).slice(0, 8);
       if (title && company) rows.push({ title, company, city, salary, tags, logo: pickLogo(el), url: a?.href || url });
     });
@@ -581,3 +581,272 @@ def collect_portal_sweep_cdp(
             browser.close()
 
     return {"queries": query_reports, "jobs": list(dedup.values())}
+
+
+ZHIPIN_CITY_CODES: dict[str, str] = {
+    "全国": "100010000",
+    "北京": "101010100",
+    "上海": "101020100",
+    "天津": "101030100",
+    "重庆": "101040100",
+    "哈尔滨": "101050100",
+    "长春": "101060100",
+    "沈阳": "101070100",
+    "大连": "101070200",
+    "石家庄": "101090100",
+    "太原": "101100100",
+    "西安": "101110100",
+    "济南": "101120100",
+    "青岛": "101120200",
+    "兰州": "101160100",
+    "郑州": "101180100",
+    "南京": "101190100",
+    "无锡": "101190200",
+    "苏州": "101190400",
+    "武汉": "101200100",
+    "杭州": "101210100",
+    "宁波": "101210400",
+    "合肥": "101220100",
+    "福州": "101230100",
+    "厦门": "101230200",
+    "南昌": "101240100",
+    "长沙": "101250100",
+    "贵阳": "101260100",
+    "成都": "101270100",
+    "广州": "101280100",
+    "深圳": "101280600",
+    "佛山": "101280800",
+    "东莞": "101281600",
+    "昆明": "101290100",
+    "南宁": "101300100",
+}
+
+
+def _extract_zhipin_xhr_rows(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Convert Boss直聘 wapi/zpgeek/search/joblist.json items into normalize_dom_rows input."""
+    zp_data = payload.get("zpData")
+    if not isinstance(zp_data, dict):
+        return []
+    job_list = zp_data.get("jobList")
+    if not isinstance(job_list, list):
+        return []
+    rows: list[dict[str, Any]] = []
+    for item in job_list:
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("jobName") or "").strip()
+        company = str(item.get("brandName") or "").strip()
+        if not title or not company:
+            continue
+        city = str(item.get("cityName") or "").strip()
+        area = str(item.get("areaDistrict") or "").strip()
+        city_full = f"{city}·{area}" if (city and area) else city
+        salary = str(item.get("salaryDesc") or "").strip()
+        tags: list[str] = []
+        for field in ("jobLabels", "skills", "welfareList"):
+            vals = item.get(field)
+            if isinstance(vals, list):
+                tags.extend(str(v).strip() for v in vals if str(v).strip())
+        exp_lbl = str(item.get("jobExperience") or "").strip()
+        deg_lbl = str(item.get("jobDegree") or "").strip()
+        if exp_lbl and exp_lbl not in tags:
+            tags.insert(0, exp_lbl)
+        if deg_lbl and deg_lbl not in tags:
+            tags.insert(1, deg_lbl)
+        enc_id = str(item.get("encryptJobId") or "").strip()
+        lid = str(item.get("lid") or "").strip()
+        if enc_id:
+            url = f"https://www.zhipin.com/job_detail/{enc_id}.html"
+            if lid:
+                url = f"{url}?lid={quote(lid)}"
+        else:
+            url = "https://www.zhipin.com/web/geek/jobs"
+        logo = str(item.get("brandLogo") or "").strip()
+        rows.append(
+            {
+                "title": title,
+                "company": company,
+                "city": city_full,
+                "salary": salary,
+                "tags": tags[:10],
+                "logo": logo,
+                "url": url,
+            }
+        )
+    return rows
+
+
+def collect_zhipin_sweep_cdp(
+    *,
+    cdp_url: str = "http://127.0.0.1:9222",
+    keywords: list[str] | None = None,
+    cities: list[str] | None = None,
+    save_snapshot_dir: Path | None = None,
+    max_queries: int = 3,
+    max_scrolls: int = 5,
+    page_delay_seconds: float = 2.6,
+    on_batch: Callable[[list[dict[str, Any]]], None] | None = None,
+) -> dict[str, Any]:
+    """Politely sweep Boss直聘 campus/intern listings via user's real Edge CDP session.
+
+    Zero CAPTCHA bypass: stops immediately if Boss直聘 presents a login or verification wall.
+    Captures both passive XHR JSON (/wapi/zpgeek/search/joblist.json) and DOM job cards.
+    """
+    from playwright.sync_api import Error as PlaywrightError
+    from playwright.sync_api import sync_playwright
+
+    clean_kws = [str(k).strip() for k in (keywords or []) if str(k).strip()][:3]
+    if not clean_kws:
+        clean_kws = ["管培生", "财务"]
+    clean_cities = [str(c).strip() for c in (cities or []) if str(c).strip()][:2]
+    if not clean_cities:
+        clean_cities = ["全国"]
+
+    query_plan: list[tuple[str, str, str]] = []
+    for city in clean_cities:
+        code = ZHIPIN_CITY_CODES.get(city, "100010000")
+        for kw in clean_kws:
+            query_plan.append((city, code, kw))
+            if len(query_plan) >= max_queries:
+                break
+        if len(query_plan) >= max_queries:
+            break
+
+    dedup: dict[str, dict[str, Any]] = {}
+    query_reports: list[dict[str, Any]] = []
+    session_tag = datetime.now().strftime("%Y%m%d_%H%M%S")
+    gated_any = False
+
+    with sync_playwright() as p:
+        browser = p.chromium.connect_over_cdp(cdp_url)
+        try:
+            ctx = browser.contexts[0] if browser.contexts else browser.new_context()
+            zhipin_pg = next((pg for pg in ctx.pages if "zhipin.com" in (pg.url or "").lower()), None)
+            opened_new = False
+            if zhipin_pg is None:
+                zhipin_pg = ctx.new_page()
+                opened_new = True
+
+            xhr_rows: list[dict[str, Any]] = []
+
+            def _on_response(resp: Any) -> None:
+                with contextlib.suppress(Exception):
+                    if "wapi/zpgeek/search/joblist.json" in (resp.url or "") and resp.status == 200:
+                        data = resp.json()
+                        if isinstance(data, dict):
+                            xhr_rows.extend(_extract_zhipin_xhr_rows(data))
+
+            zhipin_pg.on("response", _on_response)
+            try:
+                for idx, (city_name, city_code, kw) in enumerate(query_plan, start=1):
+                    xhr_rows.clear()
+                    # experience=108 is Boss直聘 official 在校/应届 filter
+                    url = (
+                        f"https://www.zhipin.com/web/geek/jobs?query={quote(kw)}"
+                        f"&city={city_code}&experience=108"
+                    )
+                    try:
+                        zhipin_pg.goto(url, wait_until="domcontentloaded", timeout=20000)
+                        with contextlib.suppress(PlaywrightError):
+                            zhipin_pg.wait_for_load_state("networkidle", timeout=6000)
+                        time.sleep(page_delay_seconds)
+                    except PlaywrightError as exc:
+                        query_reports.append(
+                            {
+                                "site": "zhipin",
+                                "query": f"{city_name}:{kw}",
+                                "extracted": 0,
+                                "gated": False,
+                                "stop_reason": f"nav_error:{type(exc).__name__}",
+                            }
+                        )
+                        continue
+
+                    gated = False
+                    stop_reason = "done"
+                    prev_cards = 0
+                    stale = 0
+                    for _ in range(max_scrolls):
+                        try:
+                            probe = _safe_evaluate(zhipin_pg, _SCROLL_PROBE_JS, retries=4) or {}
+                        except PlaywrightError:
+                            time.sleep(1.5)
+                            continue
+                        cur_url = str(probe.get("url") or zhipin_pg.url or "")
+                        head_text = str(probe.get("headText") or "")
+                        if is_gated_page(cur_url, head_text):
+                            gated = True
+                            gated_any = True
+                            stop_reason = "verification_or_login_wall"
+                            break
+                        cur_cards = int(probe.get("cardCount") or 0)
+                        if cur_cards > prev_cards:
+                            prev_cards = cur_cards
+                            stale = 0
+                        else:
+                            stale += 1
+                            if stale >= 2:
+                                break
+                        time.sleep(random.uniform(1.0, 1.8))
+
+                    if gated:
+                        query_reports.append(
+                            {
+                                "site": "zhipin",
+                                "query": f"{city_name}:{kw}",
+                                "extracted": 0,
+                                "gated": True,
+                                "stop_reason": stop_reason,
+                            }
+                        )
+                        break
+
+                    if save_snapshot_dir is not None:
+                        with contextlib.suppress(PlaywrightError, OSError):
+                            snap_dir = save_snapshot_dir / "zhipin"
+                            snap_dir.mkdir(parents=True, exist_ok=True)
+                            (snap_dir / f"sweep_{session_tag}_zp_{idx}.html").write_text(
+                                zhipin_pg.content(), encoding="utf-8"
+                            )
+
+                    try:
+                        dom_rows = _safe_evaluate(zhipin_pg, _EXTRACT_DOM_JS, "zhipin", retries=4) or []
+                    except PlaywrightError:
+                        dom_rows = []
+                    combined_rows = list(xhr_rows) + (dom_rows if isinstance(dom_rows, list) else [])
+                    jobs = normalize_dom_rows(
+                        combined_rows,
+                        site="zhipin",
+                        exclude_social=False,
+                    )
+                    new_batch: list[dict[str, Any]] = []
+                    for job in jobs:
+                        dh = job["dedup_hash"]
+                        if dh not in dedup:
+                            dedup[dh] = job
+                            new_batch.append(job)
+                    if new_batch and on_batch is not None:
+                        on_batch(new_batch)
+
+                    query_reports.append(
+                        {
+                            "site": "zhipin",
+                            "query": f"{city_name}:{kw}",
+                            "xhr_rows": len(xhr_rows),
+                            "dom_rows": len(dom_rows) if isinstance(dom_rows, list) else 0,
+                            "extracted": len(new_batch),
+                            "gated": False,
+                            "stop_reason": stop_reason,
+                        }
+                    )
+                    time.sleep(random.uniform(page_delay_seconds, page_delay_seconds + 1.2))
+            finally:
+                with contextlib.suppress(Exception):
+                    zhipin_pg.remove_listener("response", _on_response)
+                if opened_new and not gated_any:
+                    with contextlib.suppress(PlaywrightError):
+                        zhipin_pg.close()
+        finally:
+            browser.close()
+
+    return {"queries": query_reports, "jobs": list(dedup.values()), "gated": gated_any}
