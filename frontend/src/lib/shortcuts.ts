@@ -39,7 +39,7 @@ export const SHORTCUT_DEFINITIONS: ShortcutMeta[] = [
   { id: 'nav_hub', label: '返回空间星环中枢', description: '切回主视觉空间导航台', group: '全局与导航', defaultCombo: 'Alt+0' },
   { id: 'toggle_theme', label: '切换浅色 / 深色模式', description: '即时切换全局明暗极性与玻璃质感', group: '全局与导航', defaultCombo: 'Alt+D' },
   { id: 'nav_today', label: '跳转：今日脉络', description: '打开每日求职推进总览', group: '全局与导航', defaultCombo: 'Alt+1' },
-  { id: 'nav_review', label: '跳转：人工审阅', description: '打开 A4 简历工作室与 AI 匹配透镜', group: '全局与导航', defaultCombo: 'Alt+2' },
+  { id: 'nav_review', label: '跳转：人工审阅', description: '打开 A4 简历工作室与完整 JD 审阅', group: '全局与导航', defaultCombo: 'Alt+2' },
   { id: 'nav_data', label: '跳转：岗位大盘', description: '查看全库岗位趋势与公司折叠列表', group: '全局与导航', defaultCombo: 'Alt+3' },
   { id: 'nav_queue', label: '跳转：投递队列', description: '管理待投递与已投递看板', group: '全局与导航', defaultCombo: 'Alt+4' },
   { id: 'nav_insights', label: '跳转：复盘洞察', description: '查看漏斗分析与临期预警', group: '全局与导航', defaultCombo: 'Alt+5' },

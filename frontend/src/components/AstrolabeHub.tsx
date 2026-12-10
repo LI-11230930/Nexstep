@@ -38,7 +38,7 @@ export function AstrolabeHub({ metrics, sinking, rising, onEnterModule }: Astrol
           kicker: '01 · 审阅台',
           title: '待审投递包',
           metric: `${metrics.reviewCount} 份`,
-          sub: metrics.topCompany ? `最高 ${metrics.topScore} 分 · ${metrics.topCompany}` : 'AI 剖析与 A4 灯箱审阅',
+          sub: metrics.topCompany ? `最高 ${metrics.topScore} 分 · ${metrics.topCompany}` : '完整 JD 与 A4 灯箱审阅',
         }
       case 'data':
         return {
@@ -289,7 +289,7 @@ export function AstrolabeHub({ metrics, sinking, rising, onEnterModule }: Astrol
           </span>
         </div>
         <div className="mt-1.5 text-[11.5px] leading-snug text-[var(--text-secondary)]">
-          策展式 A4 简历灯箱、AI 匹配透镜与胶片切岗
+          策展式 A4 简历灯箱、完整 JD 对照与胶片切岗
         </div>
       </div>
 

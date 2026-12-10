@@ -97,7 +97,7 @@ export function SpatialHubView({
     {
       id: 'review',
       title: '人工审阅台',
-      subtitle: '4 套 A4 定制简历模板灯箱 · AI 剖析与 Fact-Check 校对',
+      subtitle: '4 套 A4 定制简历模板灯箱 · 完整 JD 与 Fact-Check 校对',
       metric: pendingCount > 0 ? `${pendingCount} 份待拍板` : '已清零',
       badgeTone: pendingCount > 0 ? 'amber' : 'emerald',
       icon: FileCheck2,

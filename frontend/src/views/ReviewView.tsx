@@ -50,7 +50,7 @@ export function ReviewView({
   const [availableCities, setAvailableCities] = useState<{ city: string; count: number }[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [detail, setDetail] = useState<PackageSummary | null>(null)
-  const [lensTab, setLensTab] = useState<'highlights' | 'jd' | 'qa'>('highlights')
+  const [lensTab, setLensTab] = useState<'jd' | 'qa'>('jd')
   const [loading, setLoading] = useState(true)
   const [deciding, setDeciding] = useState(false)
   const [batchBuilding, setBatchBuilding] = useState(false)
@@ -129,7 +129,6 @@ export function ReviewView({
     return {
       ...detail,
       score: listItem.score,
-      ai_score: listItem.ai_score ?? detail.score,
       custom_rule_score: listItem.custom_rule_score,
       custom_rule_hits: listItem.custom_rule_hits,
     }
@@ -408,7 +407,7 @@ export function ReviewView({
 
           {!activePkg ? (
             <div className="flex flex-1 items-center justify-center p-6 text-[13px] text-[var(--text-muted)]">
-              请选择下方胶片卡片查看 AI 匹配剖析
+              请选择下方胶片卡片查看岗位详情与定制简历
             </div>
           ) : (
             <div className="flex flex-1 min-h-0 flex-col overflow-y-auto p-4 space-y-3.5">
@@ -467,7 +466,6 @@ export function ReviewView({
               <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] pb-2.5">
                 {(
                   [
-                    ['highlights', 'AI 剖析'],
                     ['jd', '完整 JD'],
                     ['qa', '网申 QA'],
                   ] as const
@@ -491,42 +489,18 @@ export function ReviewView({
                 </span>
               </div>
 
-              {/* Lens Body */}
-              {lensTab === 'highlights' && (
-                <div className="space-y-2.5">
-                  {(activePkg.reasons ?? []).map((r, i) => {
-                    const obj = typeof r === 'string' ? { dimension: '匹配维度', evidence: r, score: 20 } : r
-                    const pts = Number(obj.score ?? 20)
-                    return (
-                      <div
-                        key={i}
-                        className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] p-3 space-y-1.5"
-                      >
-                        <div className="flex items-center justify-between gap-2 text-[12px]">
-                          <span className="font-medium text-[var(--text-primary)]">{obj.dimension || '匹配解析'}</span>
-                          <span className="font-mono-num font-semibold text-[var(--emerald)]">+{pts}</span>
-                        </div>
-                        <p className="text-[12px] leading-relaxed text-[var(--text-secondary)]">{obj.evidence}</p>
-                        <div className="h-1 w-full overflow-hidden rounded-full bg-[var(--bg-surface-3)]">
-                          <div
-                            className="h-full rounded-full bg-gradient-to-r from-[var(--accent)] to-[var(--emerald)]"
-                            style={{ width: `${Math.min(100, Math.max(15, pts * 3))}%` }}
-                          />
-                        </div>
-                      </div>
-                    )
-                  })}
-                  {(activePkg.gaps ?? []).length > 0 && (
-                    <div className="rounded-xl border border-[var(--amber)]/25 bg-[var(--amber-soft)] p-3 text-[12px] text-[var(--amber)]">
-                      <div className="font-semibold mb-1">需注意差距</div>
-                      {activePkg.gaps.map((g, idx) => (
-                        <div key={idx}>• {g}</div>
-                      ))}
-                    </div>
-                  )}
+              {(activePkg.custom_rule_hits ?? []).length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] text-[var(--text-muted)]">初筛命中：</span>
+                  {(activePkg.custom_rule_hits ?? []).map((hit, idx) => (
+                    <Badge key={idx} tone="signal">
+                      {hit}
+                    </Badge>
+                  ))}
                 </div>
               )}
 
+              {/* Lens Body */}
               {lensTab === 'jd' && (
                 <div className="whitespace-pre-wrap rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] p-3.5 text-[12px] leading-relaxed text-[var(--text-secondary)]">
                   {activePkg.jd_text || '暂无职位详情原文'}

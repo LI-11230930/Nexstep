@@ -588,7 +588,7 @@ export function DataDashboardView({ onToast, theme, onOpenPackage }: DataDashboa
                     <span className="font-mono-num font-semibold text-[var(--emerald)]">{selectedJob.custom_score} 分</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-[var(--text-muted)]">AI 匹配分</span>
+                    <span className="text-[var(--text-muted)]">初筛分</span>
                     <span className="font-mono-num text-[var(--text-primary)]">{selectedJob.match_score ?? '未匹配'}</span>
                   </div>
                   <div className="flex justify-between">

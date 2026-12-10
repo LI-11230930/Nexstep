@@ -59,7 +59,7 @@ export function InsightsView({ onToast, onQuickAction }: InsightsViewProps) {
     return [
       { name: '全库收录', count: total, rate: '100%', note: '多源公开抓包与 Edge 接管汇总后的全量岗位池。' },
       { name: '有效在招', count: active, rate: pct(active, total), note: '已自动过滤过期或已下架岗位，保持在招列表新鲜有效。' },
-      { name: 'AI 匹配', count: matched, rate: pct(matched, active), note: '通过初筛规则并完成大模型深度评分的高意向岗位。' },
+      { name: '初筛达标', count: matched, rate: pct(matched, active), note: '通过本地自定义初筛规则、达到入审分数线的高意向岗位。' },
       { name: '定制投递包', count: pkgs, rate: pct(pkgs, matched), note: '已完成单页 A4 定制简历排版与事实核验校验。' },
       { name: '审核通过', count: approvedCnt, rate: pct(approvedCnt, pkgs), note: '已确认入队准备正式投递的优质岗位。' },
       { name: '已投递 / 推进', count: submittedCnt + interviewCnt, rate: `${convRate.toFixed(0)}%`, note: `已投递 ${submittedCnt} 项 · 笔试/面试推进 ${interviewCnt} 项。` },
@@ -207,17 +207,17 @@ export function InsightsView({ onToast, onQuickAction }: InsightsViewProps) {
                 setScreening(true)
                 try {
                   await api.triggerRunScreen()
-                  onToast('AI 筛岗与投递包生成已完成', 'ok')
+                  onToast('批量定制简历与投递包生成已完成', 'ok')
                   await loadOverview()
                 } catch (err) {
-                  onToast(err instanceof Error ? err.message : 'AI 筛岗失败', 'error')
+                  onToast(err instanceof Error ? err.message : '批量定制简历失败', 'error')
                 } finally {
                   setScreening(false)
                 }
               }}
             >
               <Play className="h-3.5 w-3.5 text-[var(--emerald)]" />
-              {screening ? '运行中...' : '运行 AI 筛岗'}
+              {screening ? '制包中...' : '批量定制简历'}
             </Button>
           </div>
         </div>

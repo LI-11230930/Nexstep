@@ -115,7 +115,7 @@ export function CommandPalette({
           ]
         : []),
       { id: 'nav-today', label: '今日脉络', hint: '每日求职时间线、高分待审焦点与快捷行动', group: '页面切换', shortcut: shortcuts.nav_today, icon: Sparkles, run: () => onNavigate('today') },
-      { id: 'nav-review', label: '人工审阅 · 简历工作室', hint: 'A4 所见即所得简历编辑、母版对比与 AI 匹配透镜', group: '页面切换', shortcut: shortcuts.nav_review, icon: FileCheck2, run: () => onNavigate('review') },
+      { id: 'nav-review', label: '人工审阅 · 简历工作室', hint: 'A4 所见即所得简历编辑、母版对比与完整 JD 审阅', group: '页面切换', shortcut: shortcuts.nav_review, icon: FileCheck2, run: () => onNavigate('review') },
       { id: 'nav-data', label: '岗位大盘', hint: '动态筛选趋势图表、按公司折叠浏览与详情抽屉', group: '页面切换', shortcut: shortcuts.nav_data, icon: Database, run: () => onNavigate('data') },
       { id: 'nav-queue', label: '投递队列', hint: '四列 Kanban 与 Edge 一键直达', group: '页面切换', shortcut: shortcuts.nav_queue, icon: Kanban, run: () => onNavigate('queue') },
       { id: 'nav-insights', label: '复盘洞察', hint: '转化漏斗、临期预警与策略调优', group: '页面切换', shortcut: shortcuts.nav_insights, icon: TrendingUp, run: () => onNavigate('insights') },

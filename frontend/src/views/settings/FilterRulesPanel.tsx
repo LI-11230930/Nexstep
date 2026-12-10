@@ -35,8 +35,6 @@ interface FilterRulesPanelProps {
 export function FilterRulesPanel({
   cfEnabled,
   setCfEnabled,
-  cfMode,
-  setCfMode,
   cfBaseScore,
   setCfBaseScore,
   cfMinScore,
@@ -70,21 +68,7 @@ export function FilterRulesPanel({
         </label>
       </div>
 
-      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
-        <div>
-          <label className="text-[11.5px] text-[var(--text-muted)]">评分融合模式</label>
-          <select
-            value={cfMode}
-            onChange={(e) => {
-              setCfMode(e.target.value)
-              setDirty(true)
-            }}
-            className="mt-1 h-9 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-3 text-[12.5px] text-[var(--text-primary)] focus:outline-none"
-          >
-            <option value="override">仅按自定义规则得分排序</option>
-            <option value="blend">AI 评分与自定义规则加权融合</option>
-          </select>
-        </div>
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2">
         <div>
           <label className="text-[11.5px] text-[var(--text-muted)]">规则起评基准分</label>
           <input
@@ -339,7 +323,7 @@ export function FilterRulesPanel({
       <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-1)] p-3 text-[11.5px] text-[var(--text-secondary)]">
         当前规则状态：
         {cfEnabled
-          ? `已启用（${cfMode === 'override' ? '规则覆盖排序' : '混合加权'}，基准 ${cfBaseScore} 分，展示门槛 ${cfMinScore} 分，生效 ${cfRules.filter((r) => r.enabled).length} 条规则）`
+          ? `已启用（本地规则初筛，基准 ${cfBaseScore} 分，展示门槛 ${cfMinScore} 分，生效 ${cfRules.filter((r) => r.enabled).length} 条规则）`
           : '已关闭（展示全部有效在招岗位）'}
       </div>
     </div>
