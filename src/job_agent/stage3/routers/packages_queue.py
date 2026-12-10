@@ -182,10 +182,40 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
 
     @router.get("/api/packages/{package_id}/pdf")
     def api_package_pdf(package_id: int, download: bool = False) -> FileResponse:
+        from ...stage2.pdf_render import load_safe_display_contact, render_single_page_resume_pdf
+
         detail = db.get_package_detail(package_id)
         if detail is None:
             raise HTTPException(status_code=404, detail="Package not found")
-        pdf_path = Path(detail.get("resume_pdf_path") or "").resolve()
+        pdf_raw = str(detail.get("resume_pdf_path") or "").strip()
+        pdf_path = Path(pdf_raw) if pdf_raw else (resolved_output / "packages" / f"pkg_{package_id}" / "resume.pdf")
+        if not pdf_path.is_absolute():
+            pdf_path = (ctx.root / pdf_path).resolve()
+        if not pdf_path.is_file():
+            # On-demand render for packages built in fast batch mode
+            cur_cfg = load_user_config()
+            profile, tailored = _load_profile_and_tailored(package_id, detail, pdf_path, cur_cfg)
+            vault_raw = str(cur_cfg.profile.vault_dir or "./vault").strip()
+            vault_dir = Path(vault_raw)
+            if not vault_dir.is_absolute():
+                vault_dir = (ctx.root / vault_dir).resolve()
+            resume_dir_raw = str(cur_cfg.profile.resume_path or "").strip()
+            fallback_resume_dir = Path(resume_dir_raw) if resume_dir_raw else None
+            contact = load_safe_display_contact(vault_dir, fallback_resume_dir=fallback_resume_dir)
+            pdf_path.parent.mkdir(parents=True, exist_ok=True)
+            render_single_page_resume_pdf(
+                profile=profile,
+                tailored=tailored,
+                job={
+                    "company": detail.get("company", ""),
+                    "title": detail.get("title", ""),
+                    "cities": detail.get("cities", []),
+                    "job_type": detail.get("job_type", ""),
+                },
+                output_pdf_path=pdf_path,
+                contact=contact,
+                template_id=str(tailored.get("template_id") or "executive_classic"),
+            )
         if not pdf_path.is_file() or pdf_path.suffix.lower() != ".pdf":
             raise HTTPException(status_code=404, detail="PDF file not found")
         if download:
@@ -872,10 +902,12 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
             selected_list = [x for x in (tailored.get("selected") or []) if isinstance(x, dict)]
             selected_map = {str(x.get("id") or ""): str(x.get("rewritten") or "") for x in selected_list}
             selected_order = {str(x.get("id") or ""): i for i, x in enumerate(selected_list)}
+            profile_bullet_ids = {b.id for exp in ranked_profile.experiences for b in exp.bullets}
+            has_id_overlap = bool(selected_map and (set(selected_map.keys()) & profile_bullet_ids))
             internships = []
             projects = []
             for exp in ranked_profile.experiences:
-                if selected_map:
+                if has_id_overlap:
                     matched_bullets = [
                         {
                             "id": b.id,
@@ -892,7 +924,8 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
                         for item in matched_bullets
                     ]
                 else:
-                    bullets = [{"id": b.id, "original": b.text, "text": b.text} for b in exp.bullets[:3]]
+                    # Master resume was updated with new bullet IDs -> render directly from active MasterProfile
+                    bullets = [{"id": b.id, "original": b.text, "text": b.text} for b in exp.bullets[:4]]
                 if not bullets:
                     continue
                 entry = {

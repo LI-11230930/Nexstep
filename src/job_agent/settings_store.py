@@ -770,6 +770,7 @@ def _parse_resume_with_llm(
     cfg: UserConfig,
     *,
     version_tag: str,
+    root: Path | None = None,
 ) -> tuple[MasterProfile, dict[str, Any]] | None:
     """Use the user's configured LLM to extract a complete factual MasterProfile + profile preferences."""
     if os.getenv("PYTEST_CURRENT_TEST"):
@@ -777,31 +778,100 @@ def _parse_resume_with_llm(
     try:
         from .llm import PromptAsset, build_llm_provider
 
-        provider = build_llm_provider(cfg)
+        provider = build_llm_provider(cfg, project_root=root or get_project_root())
     except Exception:  # noqa: BLE001 — fallback cleanly if LLM isn't configured
         return None
 
     system_prompt = (
-        "你是严谨的中文简历结构化解析引擎。你必须严格忠于用户提供的简历原文，"
+        "你是严谨的中文简历结构化解析与多份简历融合引擎。你必须严格忠于用户提供的简历原文，"
         "严禁编造任何未出现的数字、公司、项目、学校或技能。只返回合法 JSON。"
-        "返回 JSON 必须包含 education(school,college,major,degree,period,graduation_year,core_courses), "
-        "certifications, skills(name,level,category), "
-        "experiences(id,category[internship|project|training],organization,role,period,bullets[id,text,tags,facts]), "
-        "proper_nouns_whitelist, suggested_preferences(major,graduation_year,degree,target_roles,primary_cities)。"
-        "保留所有实习与个人项目经历，不要在学院名后添加国家一流本科专业建设点等宣传头衔。"
+        "用户可能同时上传了多份面向不同方向的个人简历（如财务、审计、ERP、数据分析、AI自动化等），"
+        "请你去重并全面融合所有真实经历（区分 internship 实习经历、project 个人/开发项目、training 校园/实训经历）、"
+        "所有专业技能、证书与核心课程，生成一份完整且丰富的 Master 简历母版。"
+        "注意：不要在学院名后添加多余宣传头衔（如国家一流本科专业建设点等）。"
     )
+    resume_parse_schema: dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "education": {
+                "type": "object",
+                "properties": {
+                    "school": {"type": "string"},
+                    "college": {"type": "string"},
+                    "major": {"type": "string"},
+                    "degree": {"type": "string"},
+                    "period": {"type": "string"},
+                    "graduation_year": {"type": "integer"},
+                    "core_courses": {"type": "array", "items": {"type": "string"}},
+                },
+                "required": ["school", "major", "degree", "period", "graduation_year"],
+            },
+            "certifications": {"type": "array", "items": {"type": "string"}},
+            "skills": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "name": {"type": "string"},
+                        "level": {"type": "string"},
+                        "category": {"type": "string"},
+                    },
+                    "required": ["name", "level", "category"],
+                },
+            },
+            "experiences": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "id": {"type": "string"},
+                        "category": {"type": "string", "enum": ["internship", "project", "training"]},
+                        "organization": {"type": "string"},
+                        "role": {"type": "string"},
+                        "period": {"type": "string"},
+                        "bullets": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "id": {"type": "string"},
+                                    "text": {"type": "string"},
+                                    "tags": {"type": "array", "items": {"type": "string"}},
+                                    "facts": {"type": "array", "items": {"type": "string"}},
+                                },
+                                "required": ["text"],
+                            },
+                        },
+                    },
+                    "required": ["category", "organization", "role", "period", "bullets"],
+                },
+            },
+            "proper_nouns_whitelist": {"type": "array", "items": {"type": "string"}},
+            "suggested_preferences": {
+                "type": "object",
+                "properties": {
+                    "major": {"type": "string"},
+                    "graduation_year": {"type": "integer"},
+                    "degree": {"type": "string"},
+                    "target_roles": {"type": "array", "items": {"type": "string"}},
+                    "primary_cities": {"type": "array", "items": {"type": "string"}},
+                },
+            },
+        },
+        "required": ["education", "skills", "experiences"],
+    }
     asset = PromptAsset(
         task="resume_parse",
-        prompt_version="v1.0",
+        prompt_version="v1.1",
         recommended_model=cfg.llm.default_model or "gemini-3.8-flash",
         temperature=0.0,
         system_instruction=system_prompt,
-        response_schema={"type": "object"},
+        response_schema=resume_parse_schema,
     )
     try:
         raw = provider.generate_json(
             asset=asset,
-            payload={"resume_text": extracted_text[:12000]},
+            payload={"resume_text": extracted_text[:36000]},
             model_override=cfg.llm.default_model or None,
         )
         if not isinstance(raw, dict):
@@ -973,7 +1043,7 @@ def import_resume_artifact(
         text_path = vault_dir / "resume_extracted_latest.txt"
         text_path.write_text(extracted, encoding="utf-8")
         stamp = datetime.now().strftime("ui-%Y%m%d-%H%M%S")
-        llm_parsed = _parse_resume_with_llm(extracted, cfg, version_tag=stamp)
+        llm_parsed = _parse_resume_with_llm(extracted, cfg, version_tag=stamp, root=resolved_root)
         if llm_parsed is not None:
             profile, suggested_prefs = llm_parsed
             parsed_with_llm = True
@@ -1131,11 +1201,14 @@ def _rebuild_master_from_docs(
 
     if combined:
         (vault_dir / "resume_extracted_latest.txt").write_text(combined, encoding="utf-8")
-        llm_parsed = _parse_resume_with_llm(combined, cfg, version_tag=stamp)
+        llm_parsed = _parse_resume_with_llm(combined, cfg, version_tag=stamp, root=resolved_root)
         if llm_parsed is not None:
             profile, suggested_prefs = llm_parsed
             parsed_with_llm = True
         else:
+            existing_mv = db.get_latest_master_version()
+            if existing_mv is not None and "个人院校（可在简历模板继续完善）" not in str(existing_mv.get("profile_json") or ""):
+                raise ValueError("AI 模型解析上传的简历失败，为保护你现有的完整简历母版，本次未覆盖，请检查 AI 模型配置后重试。")
             profile = _build_starter_master_from_text(combined, cfg, version_tag=stamp)
     elif json_profile is not None:
         profile = json_profile

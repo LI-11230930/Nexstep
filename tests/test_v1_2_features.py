@@ -209,14 +209,14 @@ def test_review_city_filter_and_source_accounts_endpoints(tmp_path: Path) -> Non
     app = create_review_app(db_path=db_path, output_root=tmp_path / "output")
     client = TestClient(app)
 
-    r_all = client.get("/api/packages")
+    r_all = client.get("/api/packages?ignore_global_filter=true")
     assert r_all.status_code == 200
     all_body = r_all.json()
     city_names = [c["city"] for c in all_body["available_cities"]]
     assert "成都" in city_names
     assert "太原" in city_names
 
-    r_cd = client.get("/api/packages?city=成都")
+    r_cd = client.get("/api/packages?city=成都&ignore_global_filter=true")
     assert r_cd.status_code == 200
     cd_pkgs = r_cd.json()["packages"]
     assert len(cd_pkgs) == 1

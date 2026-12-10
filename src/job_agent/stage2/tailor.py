@@ -157,6 +157,7 @@ def build_package_for_match(
     profile: MasterProfile,
     qa_bank: QABank,
     max_retries: int = 2,
+    render_pdf: bool = True,
 ) -> dict[str, Any]:
     """Run tailor -> factcheck retry loop -> 1-page PDF -> diff.md -> DB package record."""
     base_asset = load_prompt_asset(prompts_root, "resume_tailor")
@@ -234,14 +235,17 @@ def build_package_for_match(
     fallback_dir = Path(cfg.profile.resume_path) if cfg.profile.resume_path else None
     contact = load_safe_display_contact(vault_dir, fallback_resume_dir=fallback_dir)
 
-    pdf_meta = render_single_page_resume_pdf(
-        profile=ranked_profile,
-        tailored=tailored,
-        job=job,
-        output_pdf_path=pdf_path,
-        contact=contact,
-        intern_availability=cfg.profile.intern_availability,
-    )
+    if render_pdf:
+        pdf_meta = render_single_page_resume_pdf(
+            profile=ranked_profile,
+            tailored=tailored,
+            job=job,
+            output_pdf_path=pdf_path,
+            contact=contact,
+            intern_availability=cfg.profile.intern_availability,
+        )
+    else:
+        pdf_meta = {"page_count": 1, "extracted_text_chars": 0, "deferred": True}
     after_corpus = [
         str(tailored.get("summary") or ""),
         *(str(x.get("rewritten") or "") for x in tailored.get("selected") or []),

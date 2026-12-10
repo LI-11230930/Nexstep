@@ -475,12 +475,12 @@ def run_daily_cycle(
                 master_id = int(master_row["id"])
                 provider = llm_provider or build_llm_provider(resolved_cfg, project_root=root)
 
-                from ..company_check import filter_and_verify_prefilter_candidates
+                from concurrent.futures import ThreadPoolExecutor, as_completed
+
                 from ..filters import compile_custom_filter
 
-                candidate_jobs, cc_stats = filter_and_verify_prefilter_candidates(
-                    db, resolved_cfg, candidates_with_meta, root=root
-                )
+                candidate_jobs = [j for j, _ in candidates_with_meta]
+                cc_stats = {"skipped": True, "mode": "fast_batch"}
 
                 # Deterministic local prefilter scoring only (LLM is reserved strictly for resume tailoring)
                 cf = resolved_cfg.preferences.custom_filter
@@ -553,8 +553,11 @@ def run_daily_cycle(
                 else:
                     pending_pairs = raw_pending_pairs[:package_limit]
                 built_count = 0
-                for job_dict, match_row in pending_pairs:
-                    build_package_for_match(
+                tailor_errors: list[str] = []
+
+                def _build_one(pair: tuple[dict[str, Any], dict[str, Any]]) -> dict[str, Any]:
+                    job_dict, match_row = pair
+                    return build_package_for_match(
                         db=db,
                         cfg=resolved_cfg,
                         llm=provider,
@@ -565,14 +568,27 @@ def run_daily_cycle(
                         master_version_id=master_id,
                         profile=profile,
                         qa_bank=qa_bank,
+                        max_retries=0,
+                        render_pdf=False,
                     )
-                    built_count += 1
+
+                if pending_pairs:
+                    max_workers = min(15, len(pending_pairs))
+                    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+                        futs = [pool.submit(_build_one, pair) for pair in pending_pairs]
+                        for fut in as_completed(futs):
+                            try:
+                                fut.result()
+                                built_count += 1
+                            except Exception as exc:  # noqa: BLE001 — isolate single job failure
+                                tailor_errors.append(str(exc)[:160])
 
                 stage2_summary = {
                     "skipped": False,
                     "company_check": cc_stats,
                     "match": match_stats,
                     "packages_built": built_count,
+                    "errors": tailor_errors,
                 }
         steps["stage2"] = stage2_summary
 
