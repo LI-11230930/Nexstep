@@ -5,7 +5,7 @@
     <strong>100% Local Privacy · Fact-Checked Tailored Resumes · One-Page PDF per Role · Zero-Knowledge E2EE Mobile Review</strong>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v1.3.0-121317?style=flat-square" alt="Version v1.3.0" />
+    <img src="https://img.shields.io/badge/Version-v1.4.0-121317?style=flat-square" alt="Version v1.4.0" />
     <img src="https://img.shields.io/badge/Desktop-Electron%20%2B%20FastAPI-2e1065?style=flat-square" alt="Electron + FastAPI" />
     <img src="https://img.shields.io/badge/Python-3.12%2B-3776ab?style=flat-square" alt="Python 3.12+" />
     <img src="https://img.shields.io/badge/E2EE-AES--256--GCM-0f766e?style=flat-square" alt="AES-256-GCM" />
@@ -48,7 +48,7 @@
    - Every tailored resume bullet is grounded strictly against facts from your master profile and explicitly flags missing credentials/gaps without fabricating scores, dates, or certifications.
    - **Zero-Key Guest Demo Mode**: New users without an API key yet can load the built-in sanitized demo workspace (`seed-demo`) to try the full review, calendar, and E2EE relay loop immediately.
 
-3. **Companion Browser Extension (`v1.3.0`) · Capture & Autofill (Never Auto-Submit)**
+3. **Companion Browser Extension (`v1.4.0`) · Capture & Autofill (Never Auto-Submit)**
    - The bundled Edge/Chrome extension (`extensions/job_auto_collector/`) captures job listings from Boss Zhipin, Zhilian, 51Job, iGuopin, and Shixiseng directly to your local workbench (`127.0.0.1:8788`).
    - During portal applications, it fills approved profile fields and opening messages for you—**strictly autofill-only, never auto-submitting**, keeping final review and click confirmation in your hands.
 
@@ -195,7 +195,7 @@ Job-auto/
 │   ├── main.js / preload.js / splash.html / build_backend.py
 │   └── package.json            # electron-builder Windows portable & NSIS config
 ├── extensions/
-│   └── job_auto_collector/     # Edge/Chrome companion extension (v1.3.0: capture + autofill)
+│   └── job_auto_collector/     # Edge/Chrome companion extension (v1.4.0: capture + autofill)
 ├── deploy/
 │   └── cloudflare-worker/      # Cloudflare Workers zero-knowledge relay script & deploy guide
 ├── config/                     # Sanitized template configs only (user_config.example.yaml / extensions.example.yaml)

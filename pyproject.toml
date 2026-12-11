@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "job-auto"
-version = "1.3.0"
+version = "1.4.0"
 description = "Local-First 智能求职与单页定制简历桌面工作台"
 readme = "README.md"
 requires-python = ">=3.12"

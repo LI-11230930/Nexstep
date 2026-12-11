@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Nexstep 伴侣扩展 · 职位采集与网申回填助手",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Nexstep 官方附属 Edge/Chrome 浏览器插件：自动下拉采集 Boss直聘 / 智联招聘 / 51job / 国聘网 / 应届生求职网 / 牛客校招 / 猎聘 / 实习僧当前页面岗位入库，并安全读取本机档案与 QA 一键回填网申表单（只填不提交）。",
   "permissions": ["activeTab", "scripting", "tabs"],
   "host_permissions": [
