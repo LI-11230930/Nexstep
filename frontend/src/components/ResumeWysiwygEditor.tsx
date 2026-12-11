@@ -96,7 +96,9 @@ function EditableText({
       }}
       style={style}
       className={cn(
-        'inline-block min-w-[24px] rounded px-0.5 outline-none transition-colors hover:bg-blue-500/10 focus:bg-blue-500/12 focus:ring-1 focus:ring-blue-500/40',
+        multiline
+          ? 'inline rounded outline-none transition-colors hover:bg-blue-500/10 focus:bg-blue-500/12 focus:ring-1 focus:ring-blue-500/40'
+          : 'inline-block min-w-[24px] rounded px-0.5 outline-none transition-colors hover:bg-blue-500/10 focus:bg-blue-500/12 focus:ring-1 focus:ring-blue-500/40',
         !value && 'opacity-50',
         className,
       )}
@@ -644,6 +646,7 @@ export function ResumeWysiwygEditor({
           {list.map((exp) => (
             <div
               key={exp.id}
+              className="group/exp relative"
               style={{
                 marginBottom: `${Math.max(8, gap - 4)}px`,
                 borderLeft: tpl === 'banner_modern' ? `2px solid ${accent}40` : undefined,
@@ -675,7 +678,7 @@ export function ResumeWysiwygEditor({
                     />
                   </span>
                 </div>
-                <span style={{ color: '#64748B', fontSize: `${fs - 0.5}px`, flexShrink: 0 }}>
+                <span style={{ color: '#64748B', fontSize: `${fs - 0.5}px`, flexShrink: 0, position: 'relative' }}>
                   <EditableText
                     value={exp.period}
                     onChange={(v) =>
@@ -685,6 +688,31 @@ export function ResumeWysiwygEditor({
                       }))
                     }
                   />
+                  <button
+                    type="button"
+                    data-editor-only="true"
+                    title="为此段经历新增一条要点"
+                    onClick={() =>
+                      patchDoc((p) => ({
+                        ...p,
+                        [secKey]: p[secKey].map((x) =>
+                          x.id === exp.id
+                            ? {
+                                ...x,
+                                bullets: [
+                                  ...x.bullets,
+                                  { id: `b_${Date.now()}`, original: '', text: '点击编辑新增经历要点。' },
+                                ],
+                              }
+                            : x,
+                        ),
+                      }))
+                    }
+                    className="absolute right-0 -top-0.5 hidden cursor-pointer items-center gap-0.5 rounded bg-white/95 px-1.5 py-0.5 text-[10px] font-medium text-blue-600 shadow-sm ring-1 ring-slate-200 hover:bg-blue-50 group-hover/exp:inline-flex"
+                  >
+                    <Plus className="h-2.5 w-2.5" />
+                    添加要点
+                  </button>
                 </span>
               </div>
 
@@ -696,7 +724,7 @@ export function ResumeWysiwygEditor({
                   <li
                     key={b.id}
                     data-diff-styled={showDiff ? 'true' : undefined}
-                    className="group/b relative pr-14"
+                    className="group/b relative"
                     style={{
                       marginBottom: '3px',
                       color: '#334155',
@@ -768,30 +796,6 @@ export function ResumeWysiwygEditor({
                   )
                 })}
               </ul>
-              <button
-                type="button"
-                data-editor-only="true"
-                onClick={() =>
-                  patchDoc((p) => ({
-                    ...p,
-                    [secKey]: p[secKey].map((x) =>
-                      x.id === exp.id
-                        ? {
-                            ...x,
-                            bullets: [
-                              ...x.bullets,
-                              { id: `b_${Date.now()}`, original: '', text: '点击编辑新增经历要点。' },
-                            ],
-                          }
-                        : x,
-                    ),
-                  }))
-                }
-                className="mt-0.5 inline-flex cursor-pointer items-center gap-0.5 text-[10px] text-slate-400 hover:text-blue-600"
-              >
-                <Plus className="h-2.5 w-2.5" />
-                添加要点
-              </button>
             </div>
           ))}
         </section>
@@ -826,8 +830,8 @@ export function ResumeWysiwygEditor({
             }}
           >
             {doc.skills.map((sk) => (
-              <div key={sk.id} className="group/sk relative flex items-baseline gap-1.5 pr-6" style={{ color: '#334155' }}>
-                <strong style={{ color: '#0F172A', flexShrink: 0 }}>
+              <div key={sk.id} className="group/sk relative" style={{ color: '#334155', lineHeight: lh }}>
+                <strong style={{ color: '#0F172A' }}>
                   <EditableText
                     value={sk.category}
                     onChange={(v) =>
@@ -840,6 +844,7 @@ export function ResumeWysiwygEditor({
                   ：
                 </strong>
                 <EditableText
+                  multiline
                   value={sk.name}
                   onChange={(v) =>
                     patchDoc((p) => ({
