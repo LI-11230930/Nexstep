@@ -586,6 +586,18 @@ class Database:
         is_manual: bool = False,
     ) -> int:
         with self.connect() as conn:
+            job_row = conn.execute(
+                "SELECT company, title FROM jobs WHERE id = ?",
+                (job_id,),
+            ).fetchone()
+        existing = self.find_existing_package_location(
+            job_id=job_id,
+            company=str(job_row["company"] or "") if job_row else "",
+            title=str(job_row["title"] or "") if job_row else "",
+        )
+        if existing is not None:
+            return int(existing["package_id"])
+        with self.connect() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO packages (
@@ -842,6 +854,177 @@ class Database:
                 item["cities"] = []
             out.append(item)
         return out
+
+    def find_existing_package_location(
+        self,
+        *,
+        job_id: int,
+        company: str = "",
+        title: str = "",
+    ) -> dict[str, Any] | None:
+        """Find whether a job (by job_id or normalized company+title) already exists in review, queue, or trash."""
+        norm_c = (company or "").strip().lower()
+        norm_t = (title or "").strip().lower()
+        with self.connect() as conn:
+            if norm_c and norm_t:
+                rows = conn.execute(
+                    """
+                    SELECT p.id AS package_id,
+                           p.job_id,
+                           COALESCE(p.deleted_at, '') AS deleted_at,
+                           j.company,
+                           j.title,
+                           COALESCE(
+                               (SELECT d.decision FROM decisions d
+                                WHERE d.package_id = p.id
+                                ORDER BY d.id DESC LIMIT 1),
+                               'pending'
+                           ) AS decision,
+                           (SELECT COUNT(*) FROM applications a
+                            WHERE a.package_id = p.id OR a.job_id = p.job_id) AS app_count
+                    FROM packages p
+                    JOIN jobs j ON j.id = p.job_id
+                    WHERE p.job_id = ?
+                       OR (lower(trim(j.company)) = ? AND lower(trim(j.title)) = ?)
+                    ORDER BY (CASE WHEN COALESCE(p.deleted_at, '') = '' THEN 1 ELSE 0 END) DESC,
+                             app_count DESC,
+                             p.id DESC
+                    LIMIT 1
+                    """,
+                    (int(job_id), norm_c, norm_t),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT p.id AS package_id,
+                           p.job_id,
+                           COALESCE(p.deleted_at, '') AS deleted_at,
+                           j.company,
+                           j.title,
+                           COALESCE(
+                               (SELECT d.decision FROM decisions d
+                                WHERE d.package_id = p.id
+                                ORDER BY d.id DESC LIMIT 1),
+                               'pending'
+                           ) AS decision,
+                           (SELECT COUNT(*) FROM applications a
+                            WHERE a.package_id = p.id OR a.job_id = p.job_id) AS app_count
+                    FROM packages p
+                    JOIN jobs j ON j.id = p.job_id
+                    WHERE p.job_id = ?
+                    ORDER BY (CASE WHEN COALESCE(p.deleted_at, '') = '' THEN 1 ELSE 0 END) DESC,
+                             app_count DESC,
+                             p.id DESC
+                    LIMIT 1
+                    """,
+                    (int(job_id),),
+                ).fetchall()
+        if not rows:
+            return None
+        row = dict(rows[0])
+        if str(row.get("deleted_at") or "").strip():
+            loc, label = "trash", "垃圾箱"
+        elif int(row.get("app_count") or 0) > 0 or str(row.get("decision") or "") == "approve":
+            loc, label = "queue", "投递"
+        else:
+            loc, label = "review", "审阅"
+        return {
+            "package_id": int(row["package_id"]),
+            "job_id": int(row["job_id"]),
+            "company": str(row.get("company") or ""),
+            "title": str(row.get("title") or ""),
+            "decision": str(row.get("decision") or "pending"),
+            "location": loc,
+            "location_label": label,
+        }
+
+    def deduplicate_packages_and_applications(self) -> dict[str, int]:
+        """Permanently delete duplicate packages/applications so each job appears at most once across review/queue/trash."""
+        removed_pkgs = 0
+        removed_apps = 0
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT p.id AS package_id,
+                       p.job_id,
+                       COALESCE(p.deleted_at, '') AS deleted_at,
+                       lower(trim(j.company)) AS norm_company,
+                       lower(trim(j.title)) AS norm_title,
+                       COALESCE(
+                           (SELECT d.decision FROM decisions d
+                            WHERE d.package_id = p.id
+                            ORDER BY d.id DESC LIMIT 1),
+                           'pending'
+                       ) AS decision,
+                       (SELECT COUNT(*) FROM applications a WHERE a.package_id = p.id) AS app_count
+                FROM packages p
+                JOIN jobs j ON j.id = p.job_id
+                ORDER BY p.id DESC
+                """
+            ).fetchall()
+
+            def _priority(r: sqlite3.Row) -> tuple[int, int, int, int]:
+                in_queue = 1 if (int(r["app_count"] or 0) > 0 or r["decision"] == "approve") else 0
+                not_trashed = 1 if not str(r["deleted_at"] or "").strip() else 0
+                has_decision = 1 if r["decision"] != "pending" else 0
+                return (not_trashed, in_queue, has_decision, int(r["package_id"]))
+
+            groups_by_key: dict[tuple[str, str], list[sqlite3.Row]] = {}
+            for r in rows:
+                key = (
+                    (str(r["norm_company"] or ""), str(r["norm_title"] or ""))
+                    if (r["norm_company"] and r["norm_title"])
+                    else (f"job:{r['job_id']}", "")
+                )
+                groups_by_key.setdefault(key, []).append(r)
+
+            for group in groups_by_key.values():
+                if len(group) <= 1:
+                    continue
+                group.sort(key=_priority, reverse=True)
+                keep = group[0]
+                keep_id = int(keep["package_id"])
+                for dup in group[1:]:
+                    dup_id = int(dup["package_id"])
+                    # Re-point any application on dup to keep if keep doesn't already have one, else delete dup app
+                    dup_apps = conn.execute(
+                        "SELECT id FROM applications WHERE package_id = ?",
+                        (dup_id,),
+                    ).fetchall()
+                    if dup_apps:
+                        has_keep_app = conn.execute(
+                            "SELECT id FROM applications WHERE package_id = ? OR job_id = ? LIMIT 1",
+                            (keep_id, int(keep["job_id"])),
+                        ).fetchone()
+                        if has_keep_app is None:
+                            conn.execute(
+                                "UPDATE applications SET package_id = ?, job_id = ? WHERE id = ?",
+                                (keep_id, int(keep["job_id"]), int(dup_apps[0]["id"])),
+                            )
+                            for extra_app in dup_apps[1:]:
+                                conn.execute("DELETE FROM applications WHERE id = ?", (int(extra_app["id"]),))
+                                removed_apps += 1
+                        else:
+                            for extra_app in dup_apps:
+                                conn.execute("DELETE FROM applications WHERE id = ?", (int(extra_app["id"]),))
+                                removed_apps += 1
+                    conn.execute("DELETE FROM packages WHERE id = ?", (dup_id,))
+                    removed_pkgs += 1
+
+            # Also deduplicate applications by job_id (keep latest/most advanced)
+            dup_app_jobs = conn.execute(
+                "SELECT job_id FROM applications GROUP BY job_id HAVING COUNT(*) > 1"
+            ).fetchall()
+            for (jid,) in dup_app_jobs:
+                app_rows = conn.execute(
+                    "SELECT id FROM applications WHERE job_id = ? ORDER BY id DESC",
+                    (int(jid),),
+                ).fetchall()
+                for extra in app_rows[1:]:
+                    conn.execute("DELETE FROM applications WHERE id = ?", (int(extra["id"]),))
+                    removed_apps += 1
+
+        return {"removed_packages": removed_pkgs, "removed_applications": removed_apps}
 
     def get_package_detail(self, package_id: int) -> dict[str, Any] | None:
         """Fetch full package details including diff.md text if present on disk."""

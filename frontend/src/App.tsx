@@ -40,7 +40,7 @@ import { RibbonLogo } from './components/RibbonLogo'
 import { GlowButton } from './components/primitives/GlowButton'
 import { StatusBadge } from './components/primitives/StatusBadge'
 import { CommandPalette, type NavTab, type QuickActionKind } from './components/ui/CommandPalette'
-import { ToastStack, type ToastMessage } from './components/ui/Toast'
+import { ToastStack, type ToastAction, type ToastMessage } from './components/ui/Toast'
 import { SpatialHubView } from './views/SpatialHubView'
 
 const TodayView = lazy(() => import('./views/TodayView').then((m) => ({ default: m.TodayView })))
@@ -128,7 +128,7 @@ export function App() {
   })
   const [activeTab, setActiveTab] = useState<NavTab>(() => parseTabFromHash() ?? 'today')
   const [focusPackageId, setFocusPackageId] = useState<number | null>(null)
-  const [settingsSection, setSettingsSection] = useState<'master' | 'rules' | 'relay' | 'appearance' | 'shortcuts' | undefined>(undefined)
+  const [settingsSection, setSettingsSection] = useState<'master' | 'rules' | 'relay' | 'appearance' | 'shortcuts' | 'trash' | undefined>(undefined)
   const [cmdOpen, setCmdOpen] = useState(false)
   const { shortcuts } = useShortcuts()
   const [toasts, setToasts] = useState<ToastMessage[]>([])
@@ -147,12 +147,16 @@ export function App() {
   const [closeModalOpen, setCloseModalOpen] = useState(false)
   const [rememberCloseChoice, setRememberCloseChoice] = useState(true)
 
-  const addToast = useCallback((text: string, tone: 'ok' | 'error' | 'info' = 'info') => {
+  const dismissToast = useCallback((id: number) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id))
+  }, [])
+
+  const addToast = useCallback((text: string, tone: 'ok' | 'error' | 'info' = 'info', action?: ToastAction) => {
     const id = Date.now() + Math.floor(Math.random() * 1000)
-    setToasts((prev) => [...prev.slice(-3), { id, text, tone }])
+    setToasts((prev) => [...prev.slice(-3), { id, text, tone, action }])
     setTimeout(() => {
       setToasts((prev) => prev.filter((item) => item.id !== id))
-    }, 3600)
+    }, action ? 6000 : 3600)
   }, [])
 
   const handleThemeChange = useCallback((next: StudioTheme) => {
@@ -793,6 +797,17 @@ export function App() {
                               setFocusPackageId(pkgId)
                               navigateTab('review')
                             }}
+                            onNavigateLocation={(loc, pkgId) => {
+                              if (loc === 'queue') {
+                                navigateTab('queue')
+                              } else if (loc === 'trash') {
+                                setSettingsSection('trash')
+                                navigateTab('settings')
+                              } else {
+                                if (pkgId) setFocusPackageId(pkgId)
+                                navigateTab('review')
+                              }
+                            }}
                           />
                         )}
                         {activeTab === 'queue' && <QueueView onToast={addToast} />}
@@ -919,7 +934,7 @@ export function App() {
           />
 
           {/* Floating Toast Stack */}
-          <ToastStack items={toasts} />
+          <ToastStack items={toasts} onDismiss={dismissToast} />
         </AmbientBackdrop>
       </LayoutGroup>
     </MotionConfig>

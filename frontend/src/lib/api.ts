@@ -990,6 +990,8 @@ export const api = {
     requestJson<{
       status: string
       already_exists: boolean
+      existing_location?: 'review' | 'queue' | 'trash'
+      existing_location_label?: string
       package_id: number
       score?: number
       company: string

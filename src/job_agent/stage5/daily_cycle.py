@@ -536,6 +536,24 @@ def run_daily_cycle(
                     min_score=effective_min_score if cf_compiled is None else 0,
                     limit=max(package_limit * 10, 200),
                 )
+                # Global uniqueness guard: skip jobs already in review, queue, or trash (by job_id or company+title)
+                deduped_raw_pairs: list[tuple[dict[str, Any], dict[str, Any]]] = []
+                seen_batch_keys: set[tuple[str, str]] = set()
+                for job_dict, match_row in raw_pending_pairs:
+                    c_norm = str(job_dict.get("company") or "").strip().lower()
+                    t_norm = str(job_dict.get("title") or "").strip().lower()
+                    bkey = (c_norm, t_norm) if (c_norm and t_norm) else (f"job:{job_dict.get('id')}", "")
+                    if bkey in seen_batch_keys:
+                        continue
+                    if db.find_existing_package_location(
+                        job_id=int(job_dict["id"]),
+                        company=str(job_dict.get("company") or ""),
+                        title=str(job_dict.get("title") or ""),
+                    ) is not None:
+                        continue
+                    seen_batch_keys.add(bkey)
+                    deduped_raw_pairs.append((job_dict, match_row))
+                raw_pending_pairs = deduped_raw_pairs
                 if cf_compiled is not None:
                     filtered_pairs: list[tuple[int, dict[str, Any], dict[str, Any]]] = []
                     for job_dict, match_row in raw_pending_pairs:
@@ -725,10 +743,6 @@ def tailor_single_job(
     db.init_schema()
 
     with db.connect() as conn:
-        existing_pkg = conn.execute(
-            "SELECT id, COALESCE(deleted_at, '') AS deleted_at FROM packages WHERE job_id = ? ORDER BY id DESC LIMIT 1",
-            (int(job_id),),
-        ).fetchone()
         job_row = conn.execute("SELECT * FROM jobs WHERE id = ? LIMIT 1", (int(job_id),)).fetchone()
 
     if job_row is None:
@@ -740,17 +754,18 @@ def tailor_single_job(
     except json.JSONDecodeError:
         job_dict["cities"] = []
 
-    if existing_pkg is not None:
-        # Ensure manually clicked job is visible in Review even if <60 or previously trashed
-        with db.connect() as conn:
-            conn.execute(
-                "UPDATE packages SET is_manual = 1, deleted_at = '' WHERE id = ?",
-                (int(existing_pkg["id"]),),
-            )
+    existing = db.find_existing_package_location(
+        job_id=int(job_id),
+        company=str(job_dict.get("company") or ""),
+        title=str(job_dict.get("title") or ""),
+    )
+    if existing is not None:
         return {
             "status": "ok",
             "already_exists": True,
-            "package_id": int(existing_pkg["id"]),
+            "existing_location": existing["location"],
+            "existing_location_label": existing["location_label"],
+            "package_id": int(existing["package_id"]),
             "company": str(job_dict.get("company") or ""),
             "title": str(job_dict.get("title") or ""),
         }

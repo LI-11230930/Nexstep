@@ -11,11 +11,13 @@ import { SegmentedControl } from '../components/ui/SegmentedControl'
 import { ManualIngestModal } from '../components/ManualIngestModal'
 import { SourceAccountsModal } from '../components/SourceAccountsModal'
 import type { StudioTheme } from '../App'
+import type { ToastAction } from '../components/ui/Toast'
 
 interface DataDashboardViewProps {
-  onToast: (text: string, tone?: 'ok' | 'error' | 'info') => void
+  onToast: (text: string, tone?: 'ok' | 'error' | 'info', action?: ToastAction) => void
   theme: StudioTheme
   onOpenPackage?: (packageId: number) => void
+  onNavigateLocation?: (location: 'review' | 'queue' | 'trash', packageId?: number) => void
 }
 
 const SPECTRUM_VARS = [
@@ -27,7 +29,12 @@ const SPECTRUM_VARS = [
   'var(--text-muted)',
 ]
 
-export function DataDashboardView({ onToast, theme, onOpenPackage }: DataDashboardViewProps) {
+export function DataDashboardView({
+  onToast,
+  theme,
+  onOpenPackage,
+  onNavigateLocation,
+}: DataDashboardViewProps) {
   const [data, setData] = useState<JobsDashboardResponse | null>(null)
   const [loading, setLoading] = useState(true)
   const [busyAction, setBusyAction] = useState<string | null>(null)
@@ -154,6 +161,17 @@ export function DataDashboardView({ onToast, theme, onOpenPackage }: DataDashboa
   }, [data, gridLine, isDark, textColor, tooltipBg, chartAccent])
 
   const sources = data?.breakdowns.by_source ?? []
+  const visibleSourcePills = useMemo(() => {
+    const top = sources.slice(0, 6)
+    const manualItem = sources.find((s) => s.key === 'manual') ?? {
+      key: 'manual',
+      label: '手动录入',
+      count: 0,
+      active: 0,
+    }
+    if (top.some((s) => s.key === 'manual')) return top
+    return [...top, manualItem]
+  }, [sources])
 
   const companyGroups = useMemo(() => {
     const map = new Map<
@@ -368,7 +386,7 @@ export function DataDashboardView({ onToast, theme, onOpenPackage }: DataDashboa
             >
               全部来源
             </button>
-            {sources.slice(0, 6).map((s) => (
+            {visibleSourcePills.map((s) => (
               <button
                 key={s.key}
                 type="button"
@@ -652,15 +670,27 @@ export function DataDashboardView({ onToast, theme, onOpenPackage }: DataDashboa
                       setBusyAction(`tailor-${selectedJob.id}`)
                       try {
                         const res = await api.tailorSingleJob(selectedJob.id)
-                        onToast(
-                          res.already_exists
-                            ? `${selectedJob.company} 已有定制简历，正在前往审阅台`
-                            : `已为 ${selectedJob.company} 生成单页定制简历，正在前往审阅台`,
-                          'ok',
-                        )
-                        await loadData()
-                        if (onOpenPackage && res.package_id) {
-                          onOpenPackage(res.package_id)
+                        if (res.already_exists) {
+                          const loc = res.existing_location || 'review'
+                          const locLabel =
+                            res.existing_location_label ||
+                            (loc === 'queue' ? '投递' : loc === 'trash' ? '垃圾箱' : '审阅')
+                          onToast(`请前往${locLabel}界面查看`, 'info', {
+                            label: `前往${locLabel}`,
+                            onClick: () => {
+                              if (onNavigateLocation) {
+                                onNavigateLocation(loc, res.package_id)
+                              } else if (onOpenPackage && res.package_id) {
+                                onOpenPackage(res.package_id)
+                              }
+                            },
+                          })
+                        } else {
+                          onToast(`已为 ${selectedJob.company} 生成单页定制简历，正在前往审阅台`, 'ok')
+                          await loadData()
+                          if (onOpenPackage && res.package_id) {
+                            onOpenPackage(res.package_id)
+                          }
                         }
                       } catch (err) {
                         onToast(err instanceof Error ? err.message : '定制简历生成失败', 'error')
