@@ -244,6 +244,7 @@ def build_package_for_match(
     qa_bank: QABank,
     max_retries: int = 2,
     render_pdf: bool = True,
+    is_manual: bool = False,
 ) -> dict[str, Any]:
     """Run tailor -> factcheck retry loop -> 1-page PDF -> diff.md -> DB package record."""
     base_asset = load_prompt_asset(prompts_root, "resume_tailor")
@@ -407,6 +408,7 @@ def build_package_for_match(
         retry_count=retry_count,
         factcheck_status=factcheck_status,
         factcheck_log="\n\n".join(violations_log),
+        is_manual=is_manual,
     )
     return {
         "package_id": package_id,

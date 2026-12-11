@@ -726,7 +726,7 @@ def tailor_single_job(
 
     with db.connect() as conn:
         existing_pkg = conn.execute(
-            "SELECT id FROM packages WHERE job_id = ? ORDER BY id DESC LIMIT 1",
+            "SELECT id, COALESCE(deleted_at, '') AS deleted_at FROM packages WHERE job_id = ? ORDER BY id DESC LIMIT 1",
             (int(job_id),),
         ).fetchone()
         job_row = conn.execute("SELECT * FROM jobs WHERE id = ? LIMIT 1", (int(job_id),)).fetchone()
@@ -741,6 +741,12 @@ def tailor_single_job(
         job_dict["cities"] = []
 
     if existing_pkg is not None:
+        # Ensure manually clicked job is visible in Review even if <60 or previously trashed
+        with db.connect() as conn:
+            conn.execute(
+                "UPDATE packages SET is_manual = 1, deleted_at = '' WHERE id = ?",
+                (int(existing_pkg["id"]),),
+            )
         return {
             "status": "ok",
             "already_exists": True,
@@ -796,6 +802,7 @@ def tailor_single_job(
         master_version_id=master_id,
         profile=profile,
         qa_bank=qa_bank,
+        is_manual=True,
     )
     return {
         "status": "ok",

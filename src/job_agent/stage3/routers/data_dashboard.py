@@ -84,6 +84,7 @@ def build_data_dashboard_router(ctx: WorkbenchContext) -> APIRouter:
             "ciiczhaopin": "中智央国企",
             "demo_sample": "示例演示",
             "manual": "手动录入",
+            "manual_paste": "手动录入",
         }
         channel_labels = {
             "company_portal": "企业官网",
@@ -96,6 +97,8 @@ def build_data_dashboard_router(ctx: WorkbenchContext) -> APIRouter:
             low = (s or "").strip().lower()
             if low.startswith("campus_site"):
                 return "campus_site"
+            if low in {"manual", "manual_paste"}:
+                return "manual"
             return low or "other"
 
         q_low = (q or "").strip().lower()
@@ -182,7 +185,9 @@ def build_data_dashboard_router(ctx: WorkbenchContext) -> APIRouter:
 
                 daily_rows = conn.execute(
                     """
-                    SELECT substr(created_at, 1, 10) AS day_key, COUNT(*) AS cnt
+                    SELECT substr(created_at, 1, 10) AS day_key,
+                           COUNT(*) AS cnt,
+                           SUM(CASE WHEN lower(source) IN ('manual', 'manual_paste') THEN 1 ELSE 0 END) AS manual_cnt
                     FROM jobs
                     WHERE length(created_at) >= 10
                     GROUP BY day_key
@@ -191,7 +196,7 @@ def build_data_dashboard_router(ctx: WorkbenchContext) -> APIRouter:
                     """
                 ).fetchall()
                 daily_trend = [
-                    {"date": str(dr[0]), "count": int(dr[1])}
+                    {"date": str(dr[0]), "count": int(dr[1]), "manual_count": int(dr[2] or 0)}
                     for dr in reversed(daily_rows)
                 ]
 
@@ -214,6 +219,7 @@ def build_data_dashboard_router(ctx: WorkbenchContext) -> APIRouter:
                         SELECT p.job_id, MAX(p.id)
                         FROM packages p
                         INNER JOIN jobs j ON j.id = p.job_id
+                        WHERE COALESCE(p.deleted_at, '') = ''
                         GROUP BY p.job_id
                         """
                     )
@@ -288,6 +294,8 @@ def build_data_dashboard_router(ctx: WorkbenchContext) -> APIRouter:
             if src_filter != "all":
                 if src_filter == "campus_site":
                     where_clauses.append("lower(source) LIKE 'campus_site%'")
+                elif src_filter == "manual":
+                    where_clauses.append("lower(source) IN ('manual', 'manual_paste')")
                 elif src_filter == "other":
                     where_clauses.append("(trim(source) = '' AND status IS NOT NULL)")
                 else:
@@ -579,6 +587,8 @@ def build_data_dashboard_router(ctx: WorkbenchContext) -> APIRouter:
             if src_filter != "all":
                 if src_filter == "campus_site":
                     trend_where.append("LOWER(source) LIKE 'campus_site%'")
+                elif src_filter == "manual":
+                    trend_where.append("LOWER(source) IN ('manual', 'manual_paste')")
                 else:
                     trend_where.append("LOWER(source) = ?")
                     trend_params.append(src_filter)
@@ -594,13 +604,14 @@ def build_data_dashboard_router(ctx: WorkbenchContext) -> APIRouter:
                 trend_params.extend([like_q, like_q, like_q])
 
             trend_sql = (
-                "SELECT substr(created_at, 1, 10) AS day_key, COUNT(*) AS cnt "
+                "SELECT substr(created_at, 1, 10) AS day_key, COUNT(*) AS cnt, "
+                "SUM(CASE WHEN LOWER(source) IN ('manual', 'manual_paste') THEN 1 ELSE 0 END) AS manual_cnt "
                 f"FROM jobs WHERE {' AND '.join(trend_where)} "
                 "GROUP BY day_key ORDER BY day_key DESC LIMIT 14"
             )
             filtered_trend_rows = conn.execute(trend_sql, trend_params).fetchall()
             filtered_daily_trend = [
-                {"date": str(dr[0]), "count": int(dr[1])}
+                {"date": str(dr[0]), "count": int(dr[1]), "manual_count": int(dr[2] or 0)}
                 for dr in reversed(filtered_trend_rows)
             ]
 

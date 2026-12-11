@@ -28,6 +28,7 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
         job_type: str = "all",
         min_score: int = 0,
         city: str = "",
+        q: str = "",
         ignore_global_filter: bool = False,
     ) -> dict[str, Any]:
         from ...filters import compile_custom_filter, describe_custom_filter
@@ -38,13 +39,18 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
         cf_compiled = compile_custom_filter(cur_cfg) if cf_active else None
         has_active_rules = bool(cf_compiled and cf_compiled.active_rules)
 
+        def _is_manual_exempt(item: dict[str, Any]) -> bool:
+            if bool(item.get("is_manual")):
+                return True
+            return str(item.get("source") or "").strip().lower() in {"manual", "manual_paste"}
+
         def _apply_cf(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if not cf_active or cf_compiled is None:
                 return rows
             out: list[dict[str, Any]] = []
             for item in rows:
                 ev = cf_compiled.evaluate(item)
-                if not ev["passed"]:
+                if not ev["passed"] and not _is_manual_exempt(item):
                     continue
                 enriched = dict(item)
                 enriched["ai_score"] = int(item.get("score") or 0)
@@ -106,6 +112,16 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
                     clean_city in str(raw_c) or _norm_city_token(str(raw_c)) == clean_city
                     for raw_c in (p.get("cities") or [])
                 )
+            ]
+        q_low = (q or "").strip().lower()
+        if q_low:
+            filtered = [
+                p
+                for p in filtered
+                if q_low in str(p.get("company") or "").lower()
+                or q_low in str(p.get("title") or "").lower()
+                or any(q_low in str(c).lower() for c in (p.get("cities") or []))
+                or q_low in str(p.get("decision_reason") or "").lower()
             ]
         pkgs = [dict(p) for p in filtered[:200]]
         from ...company_check import normalize_company_key
@@ -260,6 +276,40 @@ def build_packages_queue_router(ctx: WorkbenchContext) -> APIRouter:
     @router.post("/api/packages/{package_id}/undo-decision")
     def api_undo_decision(package_id: int) -> dict[str, Any]:
         return db.undo_decision(package_id)
+
+    @router.post("/api/packages/{package_id}/trash")
+    def api_trash_package(package_id: int) -> dict[str, Any]:
+        try:
+            res = db.trash_package(package_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"status": "ok", **res}
+
+    @router.get("/api/trash/packages")
+    def api_list_trash_packages(limit: int = 200) -> dict[str, Any]:
+        items = db.list_trashed_packages(limit=max(1, min(int(limit), 500)))
+        return {"status": "ok", "count": len(items), "items": items}
+
+    @router.post("/api/trash/packages/{package_id}/restore")
+    def api_restore_trash_package(package_id: int) -> dict[str, Any]:
+        try:
+            res = db.restore_package(package_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"status": "ok", **res}
+
+    @router.delete("/api/trash/packages/{package_id}")
+    def api_delete_trash_package(package_id: int) -> dict[str, Any]:
+        try:
+            res = db.permanently_delete_package(package_id)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return {"status": "ok", **res}
+
+    @router.post("/api/trash/empty")
+    def api_empty_trash() -> dict[str, Any]:
+        res = db.empty_trashed_packages()
+        return {"status": "ok", **res}
 
     @router.get("/api/packages/{package_id}/email-preview")
     def api_email_preview(package_id: int) -> dict[str, Any]:

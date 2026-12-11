@@ -87,6 +87,8 @@ CREATE TABLE IF NOT EXISTS packages (
     retry_count INTEGER NOT NULL DEFAULT 0,
     factcheck_status TEXT NOT NULL DEFAULT 'blocked',
     factcheck_log TEXT NOT NULL DEFAULT '',
+    is_manual INTEGER NOT NULL DEFAULT 0,
+    deleted_at TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
 
@@ -192,6 +194,8 @@ class Database:
             conn.executescript(SCHEMA_SQL)
             self._ensure_column(conn, "jobs", "company_logo_url", "TEXT NOT NULL DEFAULT ''")
             self._ensure_column(conn, "company_verifications", "logo_url", "TEXT NOT NULL DEFAULT ''")
+            self._ensure_column(conn, "packages", "is_manual", "INTEGER NOT NULL DEFAULT 0")
+            self._ensure_column(conn, "packages", "deleted_at", "TEXT NOT NULL DEFAULT ''")
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
@@ -579,14 +583,15 @@ class Database:
         retry_count: int,
         factcheck_status: str,
         factcheck_log: str = "",
+        is_manual: bool = False,
     ) -> int:
         with self.connect() as conn:
             cur = conn.execute(
                 """
                 INSERT INTO packages (
                     job_id, match_id, master_version_id, resume_pdf_path, diff_md_path,
-                    qa_json, greeting, retry_count, factcheck_status, factcheck_log, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    qa_json, greeting, retry_count, factcheck_status, factcheck_log, is_manual, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     job_id,
@@ -599,6 +604,7 @@ class Database:
                     retry_count,
                     factcheck_status,
                     factcheck_log,
+                    1 if is_manual else 0,
                     utc_now_iso(),
                 ),
             )
@@ -668,6 +674,7 @@ class Database:
                        p.greeting,
                        p.retry_count,
                        p.factcheck_status,
+                       COALESCE(p.is_manual, 0) AS is_manual,
                        p.created_at AS package_created_at,
                        m.score,
                        m.reasons_json,
@@ -707,7 +714,8 @@ class Database:
                 FROM packages p
                 JOIN matches m ON m.id = p.match_id
                 JOIN jobs j ON j.id = p.job_id
-                WHERE m.score >= ?
+                WHERE COALESCE(p.deleted_at, '') = ''
+                  AND (m.score >= ? OR COALESCE(p.is_manual, 0) = 1)
                 ORDER BY m.score DESC, p.id DESC
                 LIMIT ?
                 """,
@@ -737,6 +745,104 @@ class Database:
                 break
         return out
 
+    def trash_package(self, package_id: int) -> dict[str, Any]:
+        """Soft-delete a review package into Trash and remove its application queue entries."""
+        now = utc_now_iso()
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT id, job_id FROM packages WHERE id = ?",
+                (package_id,),
+            ).fetchone()
+            if row is None:
+                raise LookupError(f"Package {package_id} not found")
+            conn.execute(
+                "UPDATE packages SET deleted_at = ? WHERE id = ?",
+                (now, package_id),
+            )
+            cur = conn.execute(
+                "DELETE FROM applications WHERE package_id = ?",
+                (package_id,),
+            )
+            removed_apps = int(cur.rowcount or 0)
+        return {
+            "package_id": package_id,
+            "job_id": int(row["job_id"]),
+            "deleted_at": now,
+            "removed_applications": removed_apps,
+        }
+
+    def restore_package(self, package_id: int) -> dict[str, Any]:
+        """Restore a soft-deleted package from Trash back to Review."""
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT id, job_id FROM packages WHERE id = ?",
+                (package_id,),
+            ).fetchone()
+            if row is None:
+                raise LookupError(f"Package {package_id} not found")
+            conn.execute(
+                "UPDATE packages SET deleted_at = '' WHERE id = ?",
+                (package_id,),
+            )
+        return {"package_id": package_id, "job_id": int(row["job_id"]), "restored": True}
+
+    def permanently_delete_package(self, package_id: int) -> dict[str, Any]:
+        """Permanently delete a package from Trash."""
+        with self.connect() as conn:
+            cur = conn.execute("DELETE FROM packages WHERE id = ?", (package_id,))
+            if not cur.rowcount:
+                raise LookupError(f"Package {package_id} not found")
+        return {"package_id": package_id, "deleted": True}
+
+    def empty_trashed_packages(self) -> dict[str, Any]:
+        """Permanently delete all trashed packages."""
+        with self.connect() as conn:
+            cur = conn.execute("DELETE FROM packages WHERE COALESCE(deleted_at, '') != ''")
+            count = int(cur.rowcount or 0)
+        return {"deleted_count": count}
+
+    def list_trashed_packages(self, *, limit: int = 200) -> list[dict[str, Any]]:
+        """List soft-deleted packages currently in Trash."""
+        with self.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT p.id AS package_id,
+                       p.job_id,
+                       COALESCE(p.is_manual, 0) AS is_manual,
+                       p.deleted_at,
+                       p.created_at AS package_created_at,
+                       m.score,
+                       j.source,
+                       j.company,
+                       j.title,
+                       j.cities_json,
+                       j.job_type,
+                       j.url,
+                       COALESCE(
+                           (SELECT d.decision FROM decisions d
+                            WHERE d.package_id = p.id
+                            ORDER BY d.id DESC LIMIT 1),
+                           'pending'
+                       ) AS decision
+                FROM packages p
+                JOIN matches m ON m.id = p.match_id
+                JOIN jobs j ON j.id = p.job_id
+                WHERE COALESCE(p.deleted_at, '') != ''
+                ORDER BY p.deleted_at DESC, p.id DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            item = dict(row)
+            try:
+                item["cities"] = json.loads(item.get("cities_json") or "[]")
+            except json.JSONDecodeError:
+                item["cities"] = []
+            out.append(item)
+        return out
+
     def get_package_detail(self, package_id: int) -> dict[str, Any] | None:
         """Fetch full package details including diff.md text if present on disk."""
         with self.connect() as conn:
@@ -751,6 +857,7 @@ class Database:
                        p.greeting,
                        p.retry_count,
                        p.factcheck_status,
+                       COALESCE(p.is_manual, 0) AS is_manual,
                        p.created_at AS package_created_at,
                        m.score,
                        m.reasons_json,

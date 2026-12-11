@@ -83,8 +83,17 @@ export function DataDashboardView({ onToast, theme, onOpenPackage }: DataDashboa
 
   const trendOption = useMemo<EChartsCoreOption>(() => {
     const trend = data?.breakdowns.daily_trend ?? []
+    const hasManual = trend.some((d) => Number(d.manual_count || 0) > 0)
     return {
-      grid: { left: 36, right: 16, top: 10, bottom: 22 },
+      grid: { left: 36, right: hasManual ? 36 : 16, top: 22, bottom: 22 },
+      legend: {
+        top: 0,
+        right: 8,
+        itemWidth: 10,
+        itemHeight: 6,
+        textStyle: { color: textColor, fontSize: 10.5 },
+        data: ['每日总入库', '手动录入'],
+      },
       tooltip: {
         trigger: 'axis',
         backgroundColor: tooltipBg,
@@ -98,15 +107,28 @@ export function DataDashboardView({ onToast, theme, onOpenPackage }: DataDashboa
         axisTick: { show: false },
         axisLabel: { color: textColor, fontSize: 11 },
       },
-      yAxis: {
-        type: 'value',
-        splitLine: { lineStyle: { color: gridLine } },
-        axisLabel: { color: textColor, fontSize: 11 },
-      },
+      yAxis: [
+        {
+          type: 'value',
+          splitLine: { lineStyle: { color: gridLine } },
+          axisLabel: { color: textColor, fontSize: 11 },
+        },
+        ...(hasManual
+          ? [
+              {
+                type: 'value',
+                minInterval: 1,
+                splitLine: { show: false },
+                axisLabel: { color: '#f59e0b', fontSize: 10.5 },
+              },
+            ]
+          : []),
+      ],
       series: [
         {
-          name: '每日入库',
+          name: '每日总入库',
           type: 'line',
+          yAxisIndex: 0,
           smooth: 0.4,
           symbolSize: 5,
           data: trend.map((d) => d.count),
@@ -118,6 +140,14 @@ export function DataDashboardView({ onToast, theme, onOpenPackage }: DataDashboa
               { offset: 1, color: 'rgba(104, 123, 184, 0.01)' },
             ]),
           },
+        },
+        {
+          name: '手动录入',
+          type: 'bar',
+          yAxisIndex: hasManual ? 1 : 0,
+          barMaxWidth: 14,
+          data: trend.map((d) => Number(d.manual_count || 0)),
+          itemStyle: { color: '#f59e0b', borderRadius: [3, 3, 0, 0] },
         },
       ],
     }

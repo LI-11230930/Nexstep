@@ -11,6 +11,8 @@ import {
   Undo2,
   MapPin,
   Sparkles,
+  Search,
+  Trash2,
 } from 'lucide-react'
 import { api, type PackageSummary } from '../lib/api'
 import { matchesShortcut, useShortcuts } from '../lib/shortcuts'
@@ -45,8 +47,9 @@ export function ReviewView({
   const [ignoreFilter, setIgnoreFilter] = useState(false)
 
   const [jobType, setJobType] = useState<'all' | '校招' | '实习'>('all')
-  const [decision, setDecision] = useState<'all' | 'pending' | 'approve' | 'later' | 'reject'>('all')
+  const [decision, setDecision] = useState<'all' | 'pending' | 'approve' | 'later' | 'reject'>('pending')
   const [cityFilter, setCityFilter] = useState('')
+  const [searchQuery, setSearchQuery] = useState('')
   const [availableCities, setAvailableCities] = useState<{ city: string; count: number }[]>([])
   const [selectedId, setSelectedId] = useState<number | null>(null)
   const [detail, setDetail] = useState<PackageSummary | null>(null)
@@ -59,7 +62,12 @@ export function ReviewView({
     { id: string; name: string; tagline: string; best_for: string; style_note: string; accent_hex: string }[]
   >([])
   const [activeTemplate, setActiveTemplate] = useState<string | undefined>(undefined)
-  const [undoBanner, setUndoBanner] = useState<{ packageId: number; company: string; label: string } | null>(null)
+  const [undoBanner, setUndoBanner] = useState<{
+    packageId: number
+    company: string
+    label: string
+    kind: 'decision' | 'trash'
+  } | null>(null)
   const undoTimerRef = useRef<number | null>(null)
   const { shortcuts } = useShortcuts()
 
@@ -79,6 +87,7 @@ export function ReviewView({
         decision,
         job_type: jobType,
         city: cityFilter || undefined,
+        q: searchQuery.trim() || undefined,
         ignore_global_filter: ignoreFilter,
       })
       setPackages(res.packages)
@@ -95,7 +104,7 @@ export function ReviewView({
     } finally {
       setLoading(false)
     }
-  }, [decision, jobType, cityFilter, ignoreFilter, onToast])
+  }, [decision, jobType, cityFilter, searchQuery, ignoreFilter, onToast])
 
   useEffect(() => {
     void loadList()
@@ -143,7 +152,7 @@ export function ReviewView({
         const label = act === 'approve' ? '已加入投递队列' : act === 'later' ? '已标记稍后查看' : '已跳过该岗位'
         onToast(`${activePkg.company} · ${label}`, act === 'approve' ? 'ok' : 'info')
         if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current)
-        setUndoBanner({ packageId: activePkg.package_id, company: activePkg.company, label })
+        setUndoBanner({ packageId: activePkg.package_id, company: activePkg.company, label, kind: 'decision' })
         undoTimerRef.current = window.setTimeout(() => {
           setUndoBanner(null)
         }, 3500)
@@ -158,14 +167,43 @@ export function ReviewView({
     [activePkg, deciding, loadList, onCountsChange, onToast],
   )
 
+  const handleTrash = useCallback(async () => {
+    if (!activePkg || deciding) return
+    setDeciding(true)
+    try {
+      const res = await api.trashPackage(activePkg.package_id)
+      const extra = res.removed_applications > 0 ? '（已同步移出投递队列）' : ''
+      const label = `已移入垃圾箱${extra}`
+      onToast(`${activePkg.company} · ${label}`, 'info')
+      if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current)
+      setUndoBanner({ packageId: activePkg.package_id, company: activePkg.company, label, kind: 'trash' })
+      undoTimerRef.current = window.setTimeout(() => {
+        setUndoBanner(null)
+      }, 3500)
+      await loadList()
+      onCountsChange?.()
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '移入垃圾箱失败', 'error')
+    } finally {
+      setDeciding(false)
+    }
+  }, [activePkg, deciding, loadList, onCountsChange, onToast])
+
   const handleUndoDecision = useCallback(async () => {
     if (!undoBanner) return
     const targetId = undoBanner.packageId
+    const kind = undoBanner.kind
+    const companyName = undoBanner.company
     if (undoTimerRef.current) window.clearTimeout(undoTimerRef.current)
     setUndoBanner(null)
     try {
-      await api.undoDecision(targetId)
-      onToast(`已撤销「${undoBanner.company}」的审批决定`, 'info')
+      if (kind === 'trash') {
+        await api.restoreTrashPackage(targetId)
+        onToast(`已从垃圾箱恢复「${companyName}」`, 'ok')
+      } else {
+        await api.undoDecision(targetId)
+        onToast(`已撤销「${companyName}」的审批决定`, 'info')
+      }
       await loadList()
       setSelectedId(targetId)
       onCountsChange?.()
@@ -356,11 +394,11 @@ export function ReviewView({
               </div>
               {(
                 [
-                  ['all', '全部'],
                   ['pending', '待审'],
                   ['approve', '通过'],
                   ['later', '暂缓'],
                   ['reject', '跳过'],
+                  ['all', '全部'],
                 ] as const
               ).map(([val, lbl]) => (
                 <button
@@ -400,6 +438,30 @@ export function ReviewView({
                   )}
                 >
                   <SlidersHorizontal className="h-3 w-3" />
+                </button>
+              )}
+            </div>
+            <div className="relative mt-1 w-full">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--text-muted)]" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={
+                  decision === 'approve'
+                    ? '搜索已通过的公司、岗位或城市...'
+                    : '搜索公司、岗位名称或城市...'
+                }
+                className="w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] py-1.5 pl-8 pr-7 text-[11.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus:border-[var(--accent)]"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  title="清空搜索"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  ×
                 </button>
               )}
             </div>
@@ -589,6 +651,17 @@ export function ReviewView({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={!activePkg || deciding}
+            onClick={() => void handleTrash()}
+            title="移入垃圾箱（可在「设置 → 垃圾箱」中随时恢复或永久删除）"
+            className="text-[var(--text-muted)] hover:bg-[var(--rose-soft)] hover:text-[var(--rose)]"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            删除
+          </Button>
           <Button
             variant="outline"
             size="sm"

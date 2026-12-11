@@ -106,7 +106,7 @@ export interface JobsDashboardResponse {
     by_job_type: { key: string; label: string; count: number }[]
     by_channel: { key: string; label: string; count: number }[]
     top_cities: { city: string; count: number }[]
-    daily_trend: { date: string; count: number }[]
+    daily_trend: { date: string; count: number; manual_count?: number }[]
   }
   recent_runs: {
     id: number
@@ -352,6 +352,7 @@ export const api = {
     job_type?: string
     min_score?: number
     city?: string
+    q?: string
     ignore_global_filter?: boolean
   } = {}) => {
     const sp = new URLSearchParams()
@@ -359,6 +360,7 @@ export const api = {
     if (params.job_type) sp.set('job_type', params.job_type)
     if (params.min_score !== undefined) sp.set('min_score', String(params.min_score))
     if (params.city) sp.set('city', params.city)
+    if (params.q) sp.set('q', params.q)
     if (params.ignore_global_filter) sp.set('ignore_global_filter', 'true')
     return requestJson<PackagesResponse>(`/api/packages?${sp.toString()}`)
   },
@@ -783,6 +785,51 @@ export const api = {
       undone_decision: string | null
       removed_draft_application?: boolean
     }>(`/api/packages/${packageId}/undo-decision`, { method: 'POST' }),
+
+  trashPackage: (packageId: number) =>
+    requestJson<{
+      status: string
+      package_id: number
+      job_id: number
+      deleted_at: string
+      removed_applications: number
+    }>(`/api/packages/${packageId}/trash`, { method: 'POST' }),
+
+  fetchTrashPackages: () =>
+    requestJson<{
+      status: string
+      count: number
+      items: {
+        package_id: number
+        job_id: number
+        company: string
+        title: string
+        score: number
+        cities: string[]
+        job_type: string
+        decision: string
+        deleted_at: string
+        source: string
+        is_manual?: number
+      }[]
+    }>('/api/trash/packages'),
+
+  restoreTrashPackage: (packageId: number) =>
+    requestJson<{ status: string; package_id: number; restored: boolean }>(
+      `/api/trash/packages/${packageId}/restore`,
+      { method: 'POST' },
+    ),
+
+  permanentlyDeleteTrashPackage: (packageId: number) =>
+    requestJson<{ status: string; package_id: number; deleted: boolean }>(
+      `/api/trash/packages/${packageId}`,
+      { method: 'DELETE' },
+    ),
+
+  emptyTrash: () =>
+    requestJson<{ status: string; deleted_count: number }>('/api/trash/empty', {
+      method: 'POST',
+    }),
 
   fetchEmailPreview: (packageId: number) =>
     requestJson<{

@@ -98,8 +98,9 @@
 > **无需安装 Python、Node.js，也无需任何命令行或脚本**——桌面客户端与本地 AI 后端引擎已完整封装进单一 Windows `.exe` 安装包。
 
 1. 前往本仓库的 **[GitHub Releases](https://github.com/LI-11230930/Nexstep/releases)** 下载最新版本（可对照同页面的 `SHA256SUMS.txt` 校验文件完整性）：
-   - **`Nexstep Setup 1.0.0.exe`**：标准 Windows 安装向导，安装后直接通过桌面 / 开始菜单图标启动；
-   - **`Nexstep 1.0.0.exe`**：单文件便携版（Portable），**双击即开即用**，所有个人数据与配置存放在同目录下的 `Nexstep-Data` 文件夹中，不污染系统。
+   - **`Nexstep Setup *.exe`**：标准 Windows 安装向导，安装过程中可选择**是否同时配置 Nexstep Edge 伴侣扩展**（勾选「是」后会自动解压扩展目录并打开 `edge://extensions` 引导加载）；
+   - **`Nexstep *.exe`**：单文件便携版（Portable），**双击即开即用**，所有个人数据与配置存放在同目录下的 `Nexstep-Data` 文件夹中，不污染系统；
+   - **`Nexstep-Edge-Extension.zip`**（附属产品 · 独立下载）：官方 Edge / Chrome 伴侣扩展独立压缩包，无需重新下载安装包即可单独下载解压加载（详见 [扩展说明](extensions/job_auto_collector/README.md)）。
 2. 首次打开若尚未准备 API Key，可直接在审阅页点击 **「载入示例体验数据」**，完整体验单页简历、月度看板与零知识加密审阅全流程。
 
 <details>
@@ -132,11 +133,11 @@ cd desktop && npm install && npx electron-builder --win portable nsis --publish 
 
 ### 第二步：多渠道采集岗位
 
-1. **安装伴侣浏览器扩展**：
-   - 打开 Edge 浏览器 -> 访问 `edge://extensions` -> 开启右下角/右上角「开发人员模式」；
-   - 点击「加载解压缩的扩展」，选择安装目录 `resources/extensions/job_auto_collector/`（或源码仓库内的 `extensions/job_auto_collector/` 目录）。
+1. **安装 Nexstep Edge 伴侣扩展（可选附属插件）**：
+   - 方式 A（安装包内选择）：运行 `Nexstep Setup *.exe` 时在提示中选择「是」，安装程序会自动将插件解压至安装目录 `Nexstep-Edge-Extension` 并自动打开目录与 `edge://extensions`，直接拖入即可加载；
+   - 方式 B（GitHub 独立下载）：在 [GitHub Releases](https://github.com/LI-11230930/Nexstep/releases) 单独下载 `Nexstep-Edge-Extension.zip` 解压后，打开 `edge://extensions` 开启「开发人员模式」→ 点击「加载解压缩的扩展」选择解压目录即可。
 2. **开始采岗**：
-   - 在 Job-auto 顶栏「更多工具」点击「启动插件抓岗浏览器 (9222)」，或在你常使用的浏览器中浏览招聘网站搜索页/详情页，点击扩展图标即可自动解析并推送到本地工作区。
+   - 在 Nexstep 中启动本地服务后，在你常使用的 Edge 浏览器打开招聘网站搜索页/详情页，点击右上角 **Nexstep 伴侣扩展** 图标即可自动下拉/翻页采集并推送到本地工作区。
    - 也可使用公开校招源同步（`sync-campus` / `sync-public`）或手动导入单条 JD / 长招聘贴。
 
 ### 第三步：AI 匹配评分与一页式简历生成

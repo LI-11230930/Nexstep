@@ -79,17 +79,23 @@ jobs:
         run: |
           npm ci
           npx electron-builder --win portable nsis --publish never
+      - name: Package standalone Nexstep Edge Companion Extension ZIP
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path desktop/dist | Out-Null
+          Compress-Archive -Path extensions/job_auto_collector/* -DestinationPath desktop/dist/Nexstep-Edge-Extension.zip -Force
       - name: Generate SHA-256 checksums
         working-directory: desktop/dist
         shell: pwsh
         run: |
-          Get-FileHash *.exe -Algorithm SHA256 | Format-Table -AutoSize | Out-File -Encoding utf8 SHA256SUMS.txt
+          Get-FileHash *.exe, *.zip -Algorithm SHA256 | Format-Table -AutoSize | Out-File -Encoding utf8 SHA256SUMS.txt
       - name: Upload workflow build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: nexstep-windows-installers
           path: |
             desktop/dist/*.exe
+            desktop/dist/*.zip
             desktop/dist/SHA256SUMS.txt
           retention-days: 14
       - name: Upload GitHub Release assets
@@ -100,6 +106,7 @@ jobs:
           name: ${{ (inputs.release_tag == 'v1.0.0' || github.ref_name == 'v1.0.0') && 'Nexstep V1.0' || format('Nexstep {0}', inputs.release_tag != '' && inputs.release_tag || github.ref_name) }}
           files: |
             desktop/dist/*.exe
+            desktop/dist/*.zip
             desktop/dist/*.blockmap
             desktop/dist/latest.yml
             desktop/dist/SHA256SUMS.txt

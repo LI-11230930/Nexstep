@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Save, Cpu, SlidersHorizontal, ShieldCheck, BellRing, Palette, Mail, Cloud, Keyboard, Settings2, FileText, Filter } from 'lucide-react'
+import { Save, Cpu, SlidersHorizontal, ShieldCheck, BellRing, Palette, Mail, Cloud, Keyboard, Settings2, FileText, Filter, Trash2 } from 'lucide-react'
 import { api, type AppSettingsPayload } from '../lib/api'
 import { cn } from '../lib/utils'
 import { Badge } from '../components/ui/Badge'
@@ -19,6 +19,7 @@ import { RelaySettingsPanel } from './settings/RelaySettingsPanel'
 import { AppearanceSettingsPanel } from './settings/AppearanceSettingsPanel'
 import { GeneralSettingsPanel } from './settings/GeneralSettingsPanel'
 import { ShortcutsSettingsPanel } from './settings/ShortcutsSettingsPanel'
+import { TrashSettingsPanel } from './settings/TrashSettingsPanel'
 
 interface SettingsViewProps {
   onToast: (text: string, tone?: 'ok' | 'error' | 'info') => void
@@ -45,6 +46,7 @@ export type SettingsSection =
   | 'company'
   | 'relay'
   | 'notify'
+  | 'trash'
 
 interface FilterRuleItem {
   id: string
@@ -347,10 +349,11 @@ export function SettingsView({
       ],
     },
     {
-      group: '同步与提醒',
+      group: '同步与数据管理',
       items: [
         { id: 'relay', label: '云端同步', icon: Cloud },
         { id: 'notify', label: '通知提醒', icon: BellRing },
+        { id: 'trash', label: '垃圾箱', icon: Trash2 },
       ],
     },
   ]
@@ -365,7 +368,12 @@ export function SettingsView({
   const selectedKeyMasked =
     selectedPreset?.api_key_masked ?? (primaryProvider === activeSavedProvider ? data?.llm?.api_key_masked : '')
 
-  const instantSection = section === 'general' || section === 'appearance' || section === 'shortcuts' || section === 'master'
+  const instantSection =
+    section === 'general' ||
+    section === 'appearance' ||
+    section === 'shortcuts' ||
+    section === 'master' ||
+    section === 'trash'
 
   return (
     <div className="mx-auto flex h-full w-full max-w-[1040px] flex-col gap-3.5 overflow-hidden">
@@ -857,6 +865,8 @@ export function SettingsView({
             updateSplashCfg={updateSplashCfg}
           />
         )}
+        {/* 同步与数据管理：垃圾箱 */}
+        {section === 'trash' && <TrashSettingsPanel onToast={onToast} />}
       </section>
       </div>
 
