@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CheckSquare, FileText, Sparkles, Trash2, Upload, X } from 'lucide-react'
+import { CheckSquare, Copy, FileText, Sparkles, Trash2, Upload, X } from 'lucide-react'
 import { api } from '../lib/api'
 import { Button } from './ui/Button'
 
@@ -148,10 +148,28 @@ export function ManualIngestModal({ open, onClose, onImported, onToast }: Manual
               <span className="text-[11.5px] text-[var(--text-muted)]">
                 AI 会自动识别公司、岗位、城市、截止日与投递邮箱/链接，预览确认后再入库。
               </span>
-              <Button variant="signal" size="sm" disabled={parsing} onClick={() => void handleParse()}>
-                <Sparkles className="h-3.5 w-3.5" />
-                {parsing ? 'AI 拆分解析中...' : '智能拆分预览'}
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    if (!rawText.trim()) {
+                      onToast('请先在上方粘贴招聘推文或 JD 文本', 'error')
+                      return
+                    }
+                    const prompt = `请把下面这段招聘推文拆分成清晰的岗位清单，每条按「公司名称 | 岗位名称 | 城市 | 校招/实习 | 投递链接或邮箱 | 截止日期」格式列出，只提取原文真实信息，不要编造：\n\n${rawText.trim()}`
+                    void navigator.clipboard.writeText(prompt)
+                    onToast('已复制整理提示词！可直接粘贴给豆包 / Kimi / DeepSeek 网页版免费整理', 'ok')
+                  }}
+                >
+                  <Copy className="h-3.5 w-3.5" />
+                  无 Key？复制提示词去豆包
+                </Button>
+                <Button variant="signal" size="sm" disabled={parsing} onClick={() => void handleParse()}>
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {parsing ? 'AI 拆分解析中...' : '智能拆分预览'}
+                </Button>
+              </div>
             </div>
           </div>
 

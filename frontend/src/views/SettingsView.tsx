@@ -461,6 +461,66 @@ export function SettingsView({
               </div>
             </div>
 
+            {/* Beginner-friendly Zero-Key & 30s Free API Key Quick Guide */}
+            <div className="rounded-2xl border border-[var(--accent-border)] bg-[var(--accent-soft)] p-3.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-[12.5px] font-semibold text-[var(--text-primary)]">
+                  新手 30 秒指南：没用过 API Key 也没关系
+                </div>
+                <span className="text-[11px] text-[var(--text-secondary)]">
+                  采岗 / 本地初筛 / 4 套单页简历编辑导出均<strong>无需 API Key</strong>
+                </span>
+              </div>
+              <p className="text-[11.5px] leading-relaxed text-[var(--text-secondary)]">
+                仅「AI 定制改写简历」与「智能拆分汇总推文」需要 API Key。推荐国内手机号即可免费注册的平台，点击下方一键自动填入地址与免费模型，只需粘贴复制来的 Key 即可：
+              </p>
+              <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  onClick={() => {
+                    setPrimaryProvider('zhipu')
+                    setBaseUrl('https://open.bigmodel.cn/api/paas/v4')
+                    setDefaultModel('glm-4-flash')
+                    setDirty(true)
+                    onToast('已自动填入智谱免费模型 glm-4-flash，粘贴你的 API Key 后点击保存即可', 'ok')
+                  }}
+                >
+                  ① 一键选用智谱免费模型（glm-4-flash）
+                </Button>
+                <a
+                  href="https://open.bigmodel.cn/usercenter/apikeys"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-[11px] font-medium text-[var(--accent)] underline underline-offset-2 hover:opacity-80"
+                >
+                  去智谱领免费 Key ↗
+                </a>
+                <span className="text-[var(--border-strong)]">|</span>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  onClick={() => {
+                    setPrimaryProvider('siliconflow')
+                    setBaseUrl('https://api.siliconflow.cn/v1')
+                    setDefaultModel('Qwen/Qwen2.5-7B-Instruct')
+                    setDirty(true)
+                    onToast('已自动填入硅基流动模型 Qwen2.5-7B，粘贴你的 API Key 后点击保存即可', 'ok')
+                  }}
+                >
+                  ② 一键选用硅基流动（注册送额度）
+                </Button>
+                <a
+                  href="https://cloud.siliconflow.cn/account/ak"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="text-[11px] font-medium text-[var(--accent)] underline underline-offset-2 hover:opacity-80"
+                >
+                  去硅基流动领 Key ↗
+                </a>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {llmPresets.map((p) => {
                 const selected = primaryProvider === p.id

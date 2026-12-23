@@ -5,6 +5,7 @@ import {
   Bell,
   CheckCircle2,
   Compass,
+  ExternalLink,
   FileCheck2,
   LayoutDashboard,
   LineChart,
@@ -490,6 +491,15 @@ export function App() {
 
                   {/* Bottom Spatial Controls */}
                   <div className="flex flex-col items-center gap-1.5">
+                    <a
+                      href="https://github.com/LI-11230930/Nexstep"
+                      target="_blank"
+                      rel="noreferrer"
+                      title="GitHub 开源主页 · 欢迎点 Star 或提建议"
+                      className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl text-[var(--text-secondary)] hover:bg-[var(--bg-surface-2)] hover:text-[var(--accent)]"
+                    >
+                      <ExternalLink strokeWidth={1.75} className="h-4 w-4" />
+                    </a>
                     <button
                       type="button"
                       title={`切换色板（当前：${activePaletteMeta.name}）`}
@@ -668,10 +678,10 @@ export function App() {
                       <div className="mx-auto flex w-full max-w-[1040px] flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--accent-border)] bg-[var(--accent-soft)] px-5 py-3">
                         <div className="min-w-0">
                           <div className="text-[13.5px] font-bold text-[var(--text-primary)]">
-                            欢迎来到「下一站 · Nexstep」 · 首次运行请先配置模型、字号与筛选偏好
+                            欢迎来到「下一站 · Nexstep」 · 免配 API Key 也能直接使用核心功能
                           </div>
                           <p className="mt-0.5 text-[11.5px] text-[var(--text-secondary)]">
-                            配置完成后点击右侧按钮进入「空间总览星盘」，后续启动将直接呈现星盘主页。
+                            多源采岗、本地初筛打分、4 套单页 A4 简历排版与投递日历均无需 Key；如需 AI 智能改写简历，下方 30 秒即可免费领取国内 Key。
                           </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2.5">
@@ -702,7 +712,7 @@ export function App() {
                             </button>
                           </div>
                           <GlowButton tone="primary" size="sm" onClick={openHub}>
-                            配置好了，进入主星盘
+                            直接进入主星盘（可稍后再配 Key）
                             <ArrowRight className="h-3.5 w-3.5" />
                           </GlowButton>
                         </div>

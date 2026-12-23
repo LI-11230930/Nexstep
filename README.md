@@ -1,24 +1,37 @@
 <div align="center">
-  <img src="desktop/assets/icon.png" alt="Nexstep App Icon" width="128" height="128" />
-  <h1>Nexstep · 本地优先的智能求职桌面助手 App</h1>
+  <img src="desktop/assets/icon.png" alt="Nexstep App Icon" width="116" height="116" />
+  <h1>Nexstep（下一站）· 本地优先的开源 AI 求职桌面助手</h1>
   <p>
-    <strong>100% 本地隐私优先 · 零幻觉事实核验 · 一岗一页定制简历 · 端到端加密云中转手机审阅</strong>
+    <strong>100% 本地隐私 · 确定性反幻觉 · 一岗一页 A4 定制简历 · 免配 API Key 也能直接使用</strong>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v1.4.0-121317?style=flat-square" alt="Version v1.4.0" />
+    <a href="https://github.com/LI-11230930/Nexstep/releases"><img src="https://img.shields.io/badge/Download-Windows%20.exe-2563eb?style=for-the-badge&logo=windows" alt="Download Windows Installer" /></a>
+    <a href="https://github.com/LI-11230930/Nexstep/releases"><img src="https://img.shields.io/badge/Extension-Edge%20%2F%20Chrome%20ZIP-0f766e?style=for-the-badge" alt="Download Edge Companion Extension" /></a>
+    <a href="https://github.com/LI-11230930/Nexstep/issues"><img src="https://img.shields.io/badge/Feedback-功能许愿池-f59e0b?style=for-the-badge" alt="Feature Requests & Issues" /></a>
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/Version-v1.4.1-121317?style=flat-square" alt="Version v1.4.1" />
     <img src="https://img.shields.io/badge/Desktop-Electron%20%2B%20FastAPI-2e1065?style=flat-square" alt="Electron + FastAPI" />
-    <img src="https://img.shields.io/badge/Python-3.12%2B-3776ab?style=flat-square" alt="Python 3.12+" />
+    <img src="https://img.shields.io/badge/Zero%20Key-采岗%2F初筛%2F排版全免费-059669?style=flat-square" alt="Zero Key Ready" />
     <img src="https://img.shields.io/badge/E2EE-AES--256--GCM-0f766e?style=flat-square" alt="AES-256-GCM" />
     <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License MIT" />
   </p>
   <p>
     <strong>简体中文</strong> | <a href="README.en.md">English</a>
   </p>
+  <br />
+  <img src="assets/nexstep_demo.gif" alt="Nexstep 实机演示：多源采岗、单页 A4 所见即所得简历定制与投递管线" width="840" />
+  <p><sub>▲ 实机演示（2× 加速）：免 Python 环境双击即用 · 所见即所得单页 A4 简历导出 · 如果对你有帮助，欢迎右上角点一个 ⭐ Star 支持！</sub></p>
 </div>
 
 ---
 
-**Nexstep** 是一款面向校招、秋招与实习求职场景的 **独立桌面应用（Windows Desktop App）**。它将「**岗位采集 -> 智能匹配评分 -> 单页定制简历 PDF 生成 -> 人工逐条审阅把关 -> 投递进度看板 & 截止日程日历 -> 浏览器辅助预填**」整合在一个高响应、低打扰的桌面工作台中，并坚持 **Local-First（本地优先）**：你的主简历档案、API 密钥、SQLite 岗位库和定制 PDF 全部留在自己电脑，软件不接入任何第三方统计埋点。
+> **为什么做 Nexstep？**
+> 市面上的 AI 求职/简历工具大多按次收费、要求把个人简历上传到云端，还经常替你“编造”不存在的经历和数字。
+> **Nexstep** 是一款完全开源、**Local-First（本地优先）** 的 Windows 独立桌面应用，把「**多源采岗 → 本地规则初筛 → 一岗一页 A4 定制简历 → 人工审阅与垃圾箱 → 投递日历 & 邮箱直投 → Edge 伴侣扩展**」整合进一个软件里：
+> - **免配 API Key 也能用 70% 核心功能**：多渠道采岗、本地初筛打分、4 套单页 A4 简历实时排版导出、投递日历、HR 邮箱直投均 **0 Token / 0 Key**；
+> - **30 秒免费接入 AI**：内置智谱免费模型（`glm-4-flash`）与硅基流动一键引导，也支持「复制提示词去豆包/Kimi 网页版」；
+> - **确定性反幻觉 + 100% 本地隐私**：强制校验 AI 输出绝不编造数字/证书/经历，简历档案、API 密钥与 SQLite 数据库全部留在自己电脑，零埋点。
 
 ## 目录
 
@@ -199,7 +212,7 @@ Job-auto/
 │   ├── main.js / preload.js / splash.html / build_backend.py
 │   └── package.json            # electron-builder Windows portable & NSIS 打包定义
 ├── extensions/
-│   └── job_auto_collector/     # Edge/Chrome 伴侣扩展（v1.4.0：采岗采集 + 辅助预填）
+│   └── job_auto_collector/     # Edge/Chrome 伴侣扩展（v1.4.1：采岗采集 + 辅助预填）
 ├── deploy/
 │   └── cloudflare-worker/      # Cloudflare Workers 零知识加密中转脚本与部署指南
 ├── config/                     # 仅包含脱敏示例配置（user_config.example.yaml / extensions.example.yaml）
