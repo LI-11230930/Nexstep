@@ -6,11 +6,13 @@ import base64
 import hashlib
 import json
 import os
+import re
 import secrets
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
+from urllib.parse import urlparse
 
 import httpx
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -20,6 +22,14 @@ from .config import CloudRelayConfig, UserConfig, get_project_root
 
 if TYPE_CHECKING:
     from .db import Database
+
+RELAY_KDF_NAME = "PBKDF2-SHA256"
+RELAY_KDF_ITERATIONS = 600_000
+RELAY_MAX_KDF_ITERATIONS = 2_000_000
+RELAY_SALT_BYTES = 16
+_AUTH_TOKEN_CACHE_LOCK = threading.Lock()
+_AUTH_TOKEN_CACHE: dict[tuple[str, str], str] = {}
+_PAIRING_ID_RE = re.compile(r"^[a-zA-Z0-9._-]{1,96}$")
 
 _SYNC_STATE_LOCK = threading.Lock()
 _RELAY_SYNC_STATE: dict[str, Any] = {
@@ -54,12 +64,65 @@ def _record_relay_sync(
         _RELAY_SYNC_STATE["last_error"] = str(error or "")
 
 
-def _derive_aes_key(secret: str) -> bytes:
-    """Derive a deterministic 256-bit AES key from a user-held pairing passphrase."""
+def _is_allowed_relay_endpoint(url: str) -> bool:
+    """Require HTTPS for remote relay endpoints; allow plain HTTP only for loopback dev/tests."""
+    raw = (url or "").strip()
+    if not raw:
+        return False
+    try:
+        parsed = urlparse(raw)
+    except ValueError:
+        return False
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        return False
+    if scheme == "https":
+        return True
+    return bool(scheme == "http" and host in {"127.0.0.1", "localhost", "::1"})
+
+
+def _sanitize_stub_pairing_id(raw: str) -> str:
+    cleaned = re.sub(r"[^a-zA-Z0-9._-]+", "_", str(raw or "").strip())
+    cleaned = re.sub(r"\.{2,}", "_", cleaned).strip("._")
+    return cleaned[:96] or "default"
+
+
+def _derive_aes_key_v1(secret: str) -> bytes:
+    """Legacy v1 SHA-256 derivation (read-only backwards compatibility for old envelopes)."""
     clean = (secret or "").strip()
     if not clean:
         raise ValueError("Encryption secret cannot be empty")
     return hashlib.sha256(clean.encode("utf-8")).digest()
+
+
+def _derive_aes_key_v2(secret: str, salt: bytes, iterations: int) -> bytes:
+    """Derive a 256-bit AES key using salted PBKDF2-HMAC-SHA256."""
+    clean = (secret or "").strip()
+    if not clean:
+        raise ValueError("Encryption secret cannot be empty")
+    if not salt or len(salt) < 8:
+        raise ValueError("Invalid KDF salt")
+    if iterations < 100_000 or iterations > RELAY_MAX_KDF_ITERATIONS:
+        raise ValueError(f"Unsupported PBKDF2 iteration count: {iterations}")
+    return hashlib.pbkdf2_hmac("sha256", clean.encode("utf-8"), salt, iterations, dklen=32)
+
+
+def _build_envelope_aad_v2(
+    *,
+    v: int,
+    alg: str,
+    pairing_id: str,
+    kdf: str,
+    iterations: int,
+    salt_b64: str,
+    created_at: str,
+) -> bytes:
+    canonical = (
+        f"v={v}|alg={alg}|pid={pairing_id}|kdf={kdf}|"
+        f"iter={iterations}|salt={salt_b64}|created_at={created_at}"
+    )
+    return canonical.encode("utf-8")
 
 
 def _b64u_encode(raw: bytes) -> str:
@@ -71,32 +134,72 @@ def _b64u_decode(txt: str) -> bytes:
     return base64.urlsafe_b64decode(txt + pad)
 
 
-def seal_payload(data: dict[str, Any], secret: str, *, pairing_id: str = "") -> dict[str, Any]:
-    """Encrypt arbitrary JSON dict locally using AES-256-GCM before any network hop."""
-    key = _derive_aes_key(secret)
+def seal_payload(
+    data: dict[str, Any],
+    secret: str,
+    *,
+    pairing_id: str = "",
+    iterations: int = RELAY_KDF_ITERATIONS,
+) -> dict[str, Any]:
+    """Encrypt arbitrary JSON dict locally using AES-256-GCM + salted PBKDF2-HMAC-SHA256 (v2)."""
+    salt = secrets.token_bytes(RELAY_SALT_BYTES)
+    salt_b64 = _b64u_encode(salt)
+    key = _derive_aes_key_v2(secret, salt, iterations)
     nonce = secrets.token_bytes(12)
+    created_at = datetime.now(UTC).isoformat()
     plaintext = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    aad = pairing_id.encode("utf-8") if pairing_id else None
+    aad = _build_envelope_aad_v2(
+        v=2,
+        alg="AES-256-GCM",
+        pairing_id=pairing_id,
+        kdf=RELAY_KDF_NAME,
+        iterations=iterations,
+        salt_b64=salt_b64,
+        created_at=created_at,
+    )
     ciphertext = AESGCM(key).encrypt(nonce, plaintext, aad)
     return {
-        "v": 1,
+        "v": 2,
         "alg": "AES-256-GCM",
+        "kdf": RELAY_KDF_NAME,
+        "iterations": int(iterations),
+        "salt": salt_b64,
         "pairing_id": pairing_id,
-        "created_at": datetime.now(UTC).isoformat(),
+        "created_at": created_at,
         "nonce": _b64u_encode(nonce),
         "ciphertext": _b64u_encode(ciphertext),
     }
 
 
 def open_payload(envelope: dict[str, Any], secret: str) -> dict[str, Any]:
-    """Decrypt a zero-knowledge AES-256-GCM envelope back into structured JSON."""
+    """Decrypt a zero-knowledge AES-256-GCM envelope (supports v2 PBKDF2 and legacy v1)."""
     if envelope.get("alg") != "AES-256-GCM":
         raise ValueError(f"Unsupported relay cipher: {envelope.get('alg')}")
-    key = _derive_aes_key(secret)
     nonce = _b64u_decode(str(envelope["nonce"]))
     ciphertext = _b64u_decode(str(envelope["ciphertext"]))
     pairing_id = str(envelope.get("pairing_id") or "")
-    aad = pairing_id.encode("utf-8") if pairing_id else None
+    version = int(envelope.get("v") or 1)
+    if version >= 2 or envelope.get("kdf") == RELAY_KDF_NAME:
+        kdf = str(envelope.get("kdf") or RELAY_KDF_NAME)
+        if kdf != RELAY_KDF_NAME:
+            raise ValueError(f"Unsupported relay KDF: {kdf}")
+        iterations = int(envelope.get("iterations") or RELAY_KDF_ITERATIONS)
+        salt_b64 = str(envelope.get("salt") or "")
+        salt = _b64u_decode(salt_b64)
+        created_at = str(envelope.get("created_at") or "")
+        key = _derive_aes_key_v2(secret, salt, iterations)
+        aad = _build_envelope_aad_v2(
+            v=version,
+            alg="AES-256-GCM",
+            pairing_id=pairing_id,
+            kdf=kdf,
+            iterations=iterations,
+            salt_b64=salt_b64,
+            created_at=created_at,
+        )
+    else:
+        key = _derive_aes_key_v1(secret)
+        aad = pairing_id.encode("utf-8") if pairing_id else None
     plaintext = AESGCM(key).decrypt(nonce, ciphertext, aad)
     return json.loads(plaintext.decode("utf-8"))
 
@@ -134,26 +237,32 @@ class LocalLoopbackRelayStub:
             "note": "尚未绑定云端服务器；当前使用本地加密回环演示模式（邮件兜底开关处于就绪态）。",
         }
 
+    def _resolve_target(self, prefix: str, raw_pid: str) -> tuple[str, Path]:
+        pid = _sanitize_stub_pairing_id(raw_pid)
+        base = self.stub_dir.resolve()
+        target = (base / f"{prefix}_{pid}.json").resolve()
+        if not target.is_relative_to(base):
+            raise ValueError("Invalid stub pairing_id path")
+        return pid, target
+
     def push_batch(self, envelope: dict[str, Any]) -> dict[str, Any]:
-        pid = str(envelope.get("pairing_id") or "default")
-        target = self.stub_dir / f"batch_{pid}.json"
+        pid, target = self._resolve_target("batch", str(envelope.get("pairing_id") or "default"))
         target.write_text(json.dumps(envelope, ensure_ascii=False, indent=2), encoding="utf-8")
         return {"status": "stored_locally", "mode": self.mode, "pairing_id": pid, "path": str(target)}
 
     def pull_batch(self, pairing_id: str) -> dict[str, Any]:
-        target = self.stub_dir / f"batch_{pairing_id or 'default'}.json"
+        _, target = self._resolve_target("batch", pairing_id or "default")
         if not target.is_file():
             return {"status": "empty", "mode": self.mode, "envelope": None}
         return {"status": "ok", "mode": self.mode, "envelope": json.loads(target.read_text(encoding="utf-8"))}
 
     def ack_actions(self, envelope: dict[str, Any]) -> dict[str, Any]:
-        pid = str(envelope.get("pairing_id") or "default")
-        target = self.stub_dir / f"actions_{pid}.json"
+        pid, target = self._resolve_target("actions", str(envelope.get("pairing_id") or "default"))
         target.write_text(json.dumps(envelope, ensure_ascii=False, indent=2), encoding="utf-8")
         return {"status": "stored_locally", "mode": self.mode, "pairing_id": pid}
 
     def pull_actions(self, pairing_id: str) -> dict[str, Any]:
-        target = self.stub_dir / f"actions_{pairing_id or 'default'}.json"
+        _, target = self._resolve_target("actions", pairing_id or "default")
         if not target.is_file():
             return {"status": "empty", "mode": self.mode, "envelope": None}
         payload = json.loads(target.read_text(encoding="utf-8"))
@@ -162,17 +271,33 @@ class LocalLoopbackRelayStub:
 
 
 def derive_relay_auth_token(secret: str, pairing_id: str) -> str:
-    """Derive a domain-separated write-auth Bearer token from (pairing_id, secret).
+    """Derive a domain-separated Bearer token via PBKDF2-HMAC-SHA256 (600k rounds).
 
-    The domain prefix separates write authentication from the AES-256-GCM encryption key
-    so the relay Worker can verify write ownership without ever being able to decrypt payloads.
+    Separates relay authentication from the per-envelope salted AES-256-GCM key while
+    making offline dictionary attacks against stored KV hashes dramatically slower.
     """
     clean_secret = (secret or "").strip()
     clean_pid = (pairing_id or "").strip()
     if not clean_secret or not clean_pid:
         return ""
-    material = f"job-auto-relay-auth:v1:{clean_pid}:{clean_secret}".encode()
-    return hashlib.sha256(material).hexdigest()
+    cache_key = (hashlib.sha256(clean_secret.encode("utf-8")).hexdigest(), clean_pid)
+    with _AUTH_TOKEN_CACHE_LOCK:
+        cached = _AUTH_TOKEN_CACHE.get(cache_key)
+        if cached:
+            return cached
+    salt = hashlib.sha256(f"job-auto-relay-auth:v2:{clean_pid}".encode()).digest()
+    tok = hashlib.pbkdf2_hmac(
+        "sha256",
+        clean_secret.encode("utf-8"),
+        salt,
+        RELAY_KDF_ITERATIONS,
+        dklen=32,
+    ).hex()
+    with _AUTH_TOKEN_CACHE_LOCK:
+        if len(_AUTH_TOKEN_CACHE) >= 32:
+            _AUTH_TOKEN_CACHE.clear()
+        _AUTH_TOKEN_CACHE[cache_key] = tok
+    return tok
 
 
 class HttpCloudRelayClient:
@@ -257,9 +382,15 @@ class HttpCloudRelayClient:
             r.raise_for_status()
             return r.json()
 
-    def pull_batch(self, pairing_id: str) -> dict[str, Any]:
+    def pull_batch(self, pairing_id: str, *, auth_token: str = "") -> dict[str, Any]:
         with httpx.Client(trust_env=False, timeout=self.timeout) as client:
-            r = client.get(f"{self.endpoint_url}/pull-batch", params={"pairing_id": pairing_id})
+            r = client.get(
+                f"{self.endpoint_url}/pull-batch",
+                params={"pairing_id": pairing_id},
+                headers=self._auth_headers(auth_token),
+            )
+            if r.status_code in (401, 403, 409):
+                raise ValueError(self._extract_error_message(r))
             r.raise_for_status()
             return r.json()
 
@@ -275,9 +406,29 @@ class HttpCloudRelayClient:
             r.raise_for_status()
             return r.json()
 
-    def pull_actions(self, pairing_id: str) -> dict[str, Any]:
+    def pull_actions(self, pairing_id: str, *, auth_token: str = "") -> dict[str, Any]:
         with httpx.Client(trust_env=False, timeout=self.timeout) as client:
-            r = client.get(f"{self.endpoint_url}/pull-actions", params={"pairing_id": pairing_id})
+            r = client.get(
+                f"{self.endpoint_url}/pull-actions",
+                params={"pairing_id": pairing_id},
+                headers=self._auth_headers(auth_token),
+            )
+            if r.status_code in (401, 403, 409):
+                raise ValueError(self._extract_error_message(r))
+            r.raise_for_status()
+            return r.json()
+
+    def ack_consumed(self, pairing_id: str, *, auth_token: str = "") -> dict[str, Any]:
+        with httpx.Client(trust_env=False, timeout=self.timeout) as client:
+            r = client.post(
+                f"{self.endpoint_url}/ack-consumed",
+                json={"pairing_id": pairing_id},
+                headers=self._auth_headers(auth_token),
+            )
+            if r.status_code == 404:
+                return {"status": "unsupported"}
+            if r.status_code in (401, 403, 409):
+                raise ValueError(self._extract_error_message(r))
             r.raise_for_status()
             return r.json()
 
@@ -290,8 +441,14 @@ def verify_remote_pairing_ownership(
     """Verify against a remote relay that pairing_id is either unclaimed or owned by secret."""
     clean_ep = (endpoint_url or "").strip().rstrip("/")
     clean_pid = (pairing_id or "").strip()
-    if not clean_ep.startswith(("https://", "http://")) or not clean_pid:
+    if not clean_ep or not clean_pid:
         return {"status": "skipped", "state": "unknown"}
+    if not _is_allowed_relay_endpoint(clean_ep):
+        return {
+            "status": "invalid",
+            "state": "invalid",
+            "error": "远端云中继必须使用 HTTPS 地址（仅本机 127.0.0.1 / localhost 允许 HTTP 调试）。",
+        }
     token = derive_relay_auth_token(secret, clean_pid) if (secret or "").strip() else ""
     client = HttpCloudRelayClient(clean_ep, timeout=6.0)
     return client.check_pairing(clean_pid, auth_token=token)
@@ -301,11 +458,14 @@ def build_relay_client(
     relay_cfg: CloudRelayConfig,
     *,
     project_root: Path | None = None,
+    auth_token: str = "",
 ) -> CloudRelayBackend:
     """Return remote HTTP adapter if enabled + endpoint configured; otherwise return zero-network stub."""
     url = (relay_cfg.endpoint_url or "").strip()
-    if relay_cfg.enabled and relay_cfg.provider != "none" and url.startswith(("https://", "http://")):
-        return HttpCloudRelayClient(url, ttl_days=relay_cfg.ttl_days)
+    if relay_cfg.enabled and relay_cfg.provider != "none" and url:
+        if not _is_allowed_relay_endpoint(url):
+            raise ValueError("远端云中继必须使用 HTTPS 地址（仅本机 127.0.0.1 / localhost 允许 HTTP 调试）。")
+        return HttpCloudRelayClient(url, ttl_days=relay_cfg.ttl_days, auth_token=auth_token)
     root = project_root or get_project_root()
     return LocalLoopbackRelayStub(root / "local" / "relay_stub")
 
@@ -410,13 +570,12 @@ def run_relay_sync_preview(
 
     try:
         if isinstance(client, HttpCloudRelayClient):
-            push_res = client.push_batch(
-                envelope,
-                auth_token=derive_relay_auth_token(effective_secret, pairing_id),
-            )
+            tok = derive_relay_auth_token(effective_secret, pairing_id)
+            push_res = client.push_batch(envelope, auth_token=tok)
+            pull_res = client.pull_batch(pairing_id, auth_token=tok)
         else:
             push_res = client.push_batch(envelope)
-        pull_res = client.pull_batch(pairing_id)
+            pull_res = client.pull_batch(pairing_id)
         roundtrip_ok = False
         if pull_res.get("envelope"):
             opened = open_payload(pull_res["envelope"], effective_secret)
@@ -560,8 +719,12 @@ def pull_and_apply_relay_actions(
         }
     effective_secret = secret or _get_or_create_local_stub_secret(root)
 
+    auth_tok = derive_relay_auth_token(effective_secret, pairing_id) if isinstance(client, HttpCloudRelayClient) else ""
     try:
-        res = client.pull_actions(pairing_id)
+        if isinstance(client, HttpCloudRelayClient):
+            res = client.pull_actions(pairing_id, auth_token=auth_tok)
+        else:
+            res = client.pull_actions(pairing_id)
     except (httpx.HTTPError, OSError, ValueError) as exc:
         _record_relay_sync(kind="pull", count=0, error=str(exc))
         return {
@@ -656,6 +819,12 @@ def pull_and_apply_relay_actions(
             action_tab="queue",
             payload={"applied_count": len(applied)},
         )
+
+    if isinstance(client, HttpCloudRelayClient) and not decrypt_errors:
+        try:
+            client.ack_consumed(pairing_id, auth_token=auth_tok)
+        except (httpx.HTTPError, OSError, ValueError):
+            pass
 
     status = "ok"
     if decrypt_errors and not applied:

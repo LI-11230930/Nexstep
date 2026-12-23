@@ -325,11 +325,19 @@ function readApiToken(): string {
   return document.querySelector<HTMLMetaElement>('meta[name="job-auto-token"]')?.content?.trim() || ''
 }
 
+function isSensitiveGetUrl(url: string): boolean {
+  return (
+    url.includes('/api/system/settings') ||
+    url.includes('/api/autofill/') ||
+    url.includes('/api/relay/stub/')
+  )
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const token = readApiToken()
   const method = (init?.method || 'GET').toUpperCase()
   const headers = new Headers(init?.headers)
-  if (token && method !== 'GET' && method !== 'HEAD') {
+  if (token && ((method !== 'GET' && method !== 'HEAD') || isSensitiveGetUrl(url))) {
     headers.set('X-JobAuto-Token', token)
   }
   const res = await fetch(url, { ...init, headers })

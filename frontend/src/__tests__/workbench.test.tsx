@@ -4,6 +4,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { AstrolabeHub, type HubMetrics } from '../components/AstrolabeHub'
 import { extractCompanyInitials } from '../components/ui/CompanyAvatar'
 import { SettingsView } from '../views/SettingsView'
+import { RelaySettingsPanel } from '../views/settings/RelaySettingsPanel'
 import { SpatialHubView } from '../views/SpatialHubView'
 import { TodayView } from '../views/TodayView'
 import { api } from '../lib/api'
@@ -384,5 +385,106 @@ describe('Job-auto Frontend Workbench', () => {
     expect(screen.getByText('下一站 · Nexstep')).toBeInTheDocument()
     fireEvent.click(screen.getByText('人工审阅台'))
     expect(onSelect).toHaveBeenCalledWith('review')
+  })
+
+  it('api helper attaches X-JobAuto-Token on sensitive GET routes', async () => {
+    const meta = document.createElement('meta')
+    meta.name = 'job-auto-token'
+    meta.content = 'tok-sensitive'
+    document.head.appendChild(meta)
+
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      new Response(JSON.stringify({ status: 'ok' }), { status: 200 }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    await api.fetchSettings()
+    const hdr = new Headers(fetchMock.mock.calls[0]?.[1]?.headers)
+    expect(hdr.get('X-JobAuto-Token')).toBe('tok-sensitive')
+  })
+
+  it('RelaySettingsPanel warns on HTTP endpoint, warns on short secret, generates strong secret, and excludes secret from QR URL', async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) =>
+      new Response(JSON.stringify({ status: 'ok' }), { status: 200 }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const setSecret = vi.fn()
+    const setDirty = vi.fn()
+    const onToast = vi.fn()
+
+    const { rerender } = render(
+      <RelaySettingsPanel
+        data={null}
+        relayEnabled={true}
+        setRelayEnabled={vi.fn()}
+        relayProvider="cloudflare_worker"
+        setRelayProvider={vi.fn()}
+        relayEndpoint="http://insecure.example.com"
+        setRelayEndpoint={vi.fn()}
+        relayPairingId="pair-qr-01"
+        setRelayPairingId={vi.fn()}
+        relaySecretInput="short1"
+        setRelaySecretInput={setSecret}
+        relayTtlDays={7}
+        setRelayTtlDays={vi.fn()}
+        relayFallbackEmail={true}
+        setRelayFallbackEmail={vi.fn()}
+        relayAutoSync={true}
+        setRelayAutoSync={vi.fn()}
+        relayPullInterval={15}
+        setRelayPullInterval={vi.fn()}
+        relayBusy={null}
+        setRelayBusy={vi.fn()}
+        dirty={false}
+        setDirty={setDirty}
+        handleSave={vi.fn(async () => true)}
+        onToast={onToast}
+      />,
+    )
+
+    expect(screen.getByText(/远端中继必须使用 HTTPS 地址/)).toBeInTheDocument()
+    expect(screen.getByText(/当前密码少于 12 位/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /生成强密码/ }))
+    expect(setSecret).toHaveBeenCalled()
+    const generated = String(setSecret.mock.calls[0]?.[0] || '')
+    expect(generated.length).toBeGreaterThanOrEqual(24)
+
+    rerender(
+      <RelaySettingsPanel
+        data={null}
+        relayEnabled={true}
+        setRelayEnabled={vi.fn()}
+        relayProvider="cloudflare_worker"
+        setRelayProvider={vi.fn()}
+        relayEndpoint="https://relay.example.com"
+        setRelayEndpoint={vi.fn()}
+        relayPairingId="pair-qr-01"
+        setRelayPairingId={vi.fn()}
+        relaySecretInput={generated}
+        setRelaySecretInput={setSecret}
+        relayTtlDays={7}
+        setRelayTtlDays={vi.fn()}
+        relayFallbackEmail={true}
+        setRelayFallbackEmail={vi.fn()}
+        relayAutoSync={true}
+        setRelayAutoSync={vi.fn()}
+        relayPullInterval={15}
+        setRelayPullInterval={vi.fn()}
+        relayBusy={null}
+        setRelayBusy={vi.fn()}
+        dirty={false}
+        setDirty={setDirty}
+        handleSave={vi.fn(async () => true)}
+        onToast={onToast}
+      />,
+    )
+
+    await waitFor(() => {
+      const linkText = screen.getByText('https://relay.example.com/?pairing_id=pair-qr-01')
+      expect(linkText).toBeInTheDocument()
+      expect(linkText.textContent).not.toContain(generated)
+    })
   })
 })

@@ -40,10 +40,10 @@ def test_version_alignment_and_release_workflow_contracts() -> None:
         (root / "extensions" / "job_auto_collector" / "manifest.json").read_text(encoding="utf-8")
     )
 
-    assert pkg_version == "1.4.1"
-    assert py_ver == "1.4.1"
-    assert desktop_pkg["version"] == "1.4.1"
-    assert ext_manifest["version"] == "1.4.1"
+    assert pkg_version == "1.4.2"
+    assert py_ver == "1.4.2"
+    assert desktop_pkg["version"] == "1.4.2"
+    assert ext_manifest["version"] == "1.4.2"
 
     workflow = (root / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
     assert "pytest -v" in workflow
@@ -52,10 +52,12 @@ def test_version_alignment_and_release_workflow_contracts() -> None:
     assert "SHA256SUMS.txt" in workflow
 
 
-def test_python_and_node_webcrypto_aes_gcm_cross_runtime_interop(tmp_path: Path) -> None:
+def test_python_and_real_worker_js_webcrypto_interop(tmp_path: Path) -> None:
     node_bin = shutil.which("node")
     if not node_bin:
         pytest.skip("Node.js not installed")
+
+    from job_agent.cloud_relay import derive_relay_auth_token
 
     secret = "cross-runtime-relay-secret-2026"
     pairing_id = "pair-interop-01"
@@ -66,74 +68,175 @@ def test_python_and_node_webcrypto_aes_gcm_cross_runtime_interop(tmp_path: Path)
         ],
     }
     py_env = seal_payload(py_packet, secret, pairing_id=pairing_id)
+    assert py_env["v"] == 2
+    assert py_env["kdf"] == "PBKDF2-SHA256"
+    assert py_env["iterations"] == 600_000
+    assert py_env["salt"]
+
+    py_auth_tok = derive_relay_auth_token(secret, pairing_id)
+    worker_path = _repo_root() / "deploy" / "cloudflare-worker" / "worker.js"
+    worker_src = worker_path.read_text(encoding="utf-8")
+    mobile_html = render_relay_mobile_html()
+
+    # Extract actual inline crypto functions from rendered mobile HTML inside worker.js
     in_path = tmp_path / "py_env.json"
     out_path = tmp_path / "js_actions_env.json"
     in_path.write_text(json.dumps(py_env, ensure_ascii=False), encoding="utf-8")
 
-    js_script = tmp_path / "webcrypto_interop.mjs"
+    # Save a copy of worker.js without changing repo; test real fetch() + real inline JS crypto!
+    worker_copy = tmp_path / "worker.mjs"
+    worker_copy.write_text(worker_src, encoding="utf-8")
+    mobile_copy = tmp_path / "mobile_check.html"
+    mobile_copy.write_text(mobile_html, encoding="utf-8")
+
+    js_script = tmp_path / "worker_interop_test.mjs"
     js_script.write_text(
         f"""
 import fs from 'node:fs';
+import vm from 'node:vm';
 import {{ webcrypto as crypto }} from 'node:crypto';
+import worker from {json.dumps(worker_copy.as_uri())};
 
-const b64uToBytes = (str) => {{
-  const pad = '='.repeat((4 - (str.length % 4)) % 4);
-  const b64 = (str + pad).replace(/-/g, '+').replace(/_/g, '/');
-  return new Uint8Array(Buffer.from(b64, 'base64'));
+// 1) Extract & execute the REAL crypto functions from worker.js rendered /mobile HTML
+const mobResp = await worker.fetch(new Request('https://relay.test/mobile'), {{}});
+if (mobResp.status !== 200) throw new Error('Expected /mobile 200');
+const csp = mobResp.headers.get('content-security-policy') || '';
+if (!csp.includes("frame-ancestors 'none'")) throw new Error('Missing CSP frame-ancestors');
+if (mobResp.headers.get('x-frame-options') !== 'DENY') throw new Error('Missing X-Frame-Options');
+if (mobResp.headers.get('x-content-type-options') !== 'nosniff') throw new Error('Missing nosniff');
+if (mobResp.headers.get('referrer-policy') !== 'no-referrer') throw new Error('Missing referrer-policy');
+if (mobResp.headers.get('access-control-allow-origin') === '*') throw new Error('Wildcard CORS must be disabled');
+
+const mobHtml = await mobResp.text();
+const m = mobHtml.match(/<script>([\\s\\S]*?)<\\/script>/);
+if (!m) throw new Error('No inline script in worker /mobile');
+
+// Slice real helper block from inline script (enc/dec/b64u/KDF/openEnvelope/deriveAuthToken/sealEnvelope)
+const src = m[1];
+const startIdx = src.indexOf('const b64uToBytes');
+const endIdx = src.indexOf('const GEO_PREFIXES');
+if (startIdx < 0 || endIdx < 0) throw new Error('Could not locate crypto helpers inside worker.js');
+const helperCode = src.slice(startIdx, endIdx);
+
+const sandbox = {{
+  crypto,
+  window: {{ crypto }},
+  enc: new TextEncoder(),
+  dec: new TextDecoder(),
+  atob: (s) => Buffer.from(s, 'base64').toString('binary'),
+  btoa: (s) => Buffer.from(s, 'binary').toString('base64'),
+  Uint8Array, Array, String, Number, JSON, Date, Map, Error,
 }};
-const bytesToB64u = (bytes) => Buffer.from(bytes).toString('base64').replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/g, '');
+vm.createContext(sandbox);
+vm.runInContext(helperCode + '\\nthis.api = {{ openEnvelope, sealEnvelope, deriveAuthToken }};', sandbox);
 
 const secret = {json.dumps(secret)};
 const pairingId = {json.dumps(pairing_id)};
-const keyMaterial = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret));
-const key = await crypto.subtle.importKey('raw', keyMaterial, {{ name: 'AES-GCM' }}, false, ['encrypt', 'decrypt']);
+const pyAuthTok = {json.dumps(py_auth_tok)};
+
+const jsAuthTok = await sandbox.api.deriveAuthToken(secret, pairingId);
+if (jsAuthTok !== pyAuthTok) throw new Error('PBKDF2 auth token mismatch: ' + jsAuthTok + ' vs ' + pyAuthTok);
 
 const incoming = JSON.parse(fs.readFileSync({json.dumps(str(in_path))}, 'utf8'));
-const plainBuf = await crypto.subtle.decrypt(
-  {{
-    name: 'AES-GCM',
-    iv: b64uToBytes(incoming.nonce),
-    tagLength: 128,
-    additionalData: new TextEncoder().encode(incoming.pairing_id),
-  }},
-  key,
-  b64uToBytes(incoming.ciphertext),
-);
-const decoded = JSON.parse(new TextDecoder().decode(plainBuf));
+const decoded = await sandbox.api.openEnvelope(incoming, secret);
 if (decoded.items[0].package_id !== 101 || decoded.items[0].company !== '示例会计师事务所') {{
   throw new Error('Decrypted payload mismatch');
 }}
 
-const iv = crypto.getRandomValues(new Uint8Array(12));
-const actions = {{ actions: [{{ package_id: 101, decision: 'approved', reason: 'webcrypto_ok' }}] }};
-const ct = await crypto.subtle.encrypt(
-  {{
-    name: 'AES-GCM',
-    iv,
-    tagLength: 128,
-    additionalData: new TextEncoder().encode(pairingId),
-  }},
-  key,
-  new TextEncoder().encode(JSON.stringify(actions)),
+const outgoing = await sandbox.api.sealEnvelope(
+  {{ actions: [{{ package_id: 101, decision: 'approved', reason: 'webcrypto_v2_ok' }}] }},
+  secret,
+  pairingId,
 );
-const outgoing = {{
-  v: 1,
-  alg: 'AES-256-GCM',
-  pairing_id: pairingId,
-  nonce: bytesToB64u(iv),
-  ciphertext: bytesToB64u(new Uint8Array(ct)),
-}};
+if (outgoing.v !== 2 || outgoing.kdf !== 'PBKDF2-SHA256') throw new Error('Expected v2 envelope from worker JS');
 fs.writeFileSync({json.dumps(str(out_path))}, JSON.stringify(outgoing), 'utf8');
+
+// 2) Exercise real worker.js fetch() auth, malformed JSON, non-destructive GET, ack-consumed
+const store = new Map();
+const env = {{
+  RELAY_KV: {{
+    async get(k, opts) {{
+      const val = store.get(k);
+      if (val === undefined) return null;
+      return opts && opts.type === 'json' ? JSON.parse(val) : val;
+    }},
+    async put(k, v) {{ store.set(k, String(v)); }},
+    async delete(k) {{ store.delete(k); }},
+  }},
+}};
+
+const badJson = await worker.fetch(new Request('https://relay.test/push-batch', {{
+  method: 'POST', body: '{{broken',
+}}), env);
+if (badJson.status !== 400) throw new Error('Expected 400 on malformed JSON, got ' + badJson.status);
+
+const unauthPullBatch = await worker.fetch(new Request('https://relay.test/pull-batch?pairing_id=' + pairingId), env);
+if (unauthPullBatch.status !== 401) throw new Error('Expected 401 on unauth /pull-batch, got ' + unauthPullBatch.status);
+
+const unauthPullActions = await worker.fetch(new Request('https://relay.test/pull-actions?pairing_id=' + pairingId), env);
+if (unauthPullActions.status !== 401) throw new Error('Expected 401 on unauth /pull-actions, got ' + unauthPullActions.status);
+
+const pushOk = await worker.fetch(new Request('https://relay.test/push-batch', {{
+  method: 'POST',
+  headers: {{ 'Content-Type': 'application/json', Authorization: 'Bearer ' + jsAuthTok }},
+  body: JSON.stringify({{ ttl_days: 7, envelope: incoming }}),
+}}), env);
+if (pushOk.status !== 200) throw new Error('Expected 200 on push-batch, got ' + pushOk.status);
+
+const hijack = await worker.fetch(new Request('https://relay.test/push-batch', {{
+  method: 'POST',
+  headers: {{ 'Content-Type': 'application/json', Authorization: 'Bearer ' + 'f'.repeat(64) }},
+  body: JSON.stringify({{ ttl_days: 7, envelope: incoming }}),
+}}), env);
+if (hijack.status !== 409) throw new Error('Expected 409 on hijack push, got ' + hijack.status);
+
+const wrongRead = await worker.fetch(new Request('https://relay.test/pull-batch?pairing_id=' + pairingId, {{
+  headers: {{ Authorization: 'Bearer ' + 'e'.repeat(64) }},
+}}), env);
+if (wrongRead.status !== 401) throw new Error('Expected 401 on wrong-token pull-batch, got ' + wrongRead.status);
+
+const pullOk = await worker.fetch(new Request('https://relay.test/pull-batch?pairing_id=' + pairingId, {{
+  headers: {{ Authorization: 'Bearer ' + jsAuthTok }},
+}}), env);
+if (pullOk.status !== 200) throw new Error('Expected 200 on authed pull-batch');
+
+const ackAct = await worker.fetch(new Request('https://relay.test/ack-actions', {{
+  method: 'POST',
+  headers: {{ 'Content-Type': 'application/json', Authorization: 'Bearer ' + jsAuthTok }},
+  body: JSON.stringify({{ envelope: outgoing }}),
+}}), env);
+if (ackAct.status !== 200) throw new Error('Expected 200 on ack-actions');
+
+// Non-destructive GET /pull-actions returns queue twice until POST /ack-consumed
+const pa1 = await (await worker.fetch(new Request('https://relay.test/pull-actions?pairing_id=' + pairingId, {{
+  headers: {{ Authorization: 'Bearer ' + jsAuthTok }},
+}}), env)).json();
+const pa2 = await (await worker.fetch(new Request('https://relay.test/pull-actions?pairing_id=' + pairingId, {{
+  headers: {{ Authorization: 'Bearer ' + jsAuthTok }},
+}}), env)).json();
+if (pa1.envelopes.length !== 1 || pa2.envelopes.length !== 1) throw new Error('GET /pull-actions must be non-destructive');
+
+const consumed = await worker.fetch(new Request('https://relay.test/ack-consumed', {{
+  method: 'POST',
+  headers: {{ 'Content-Type': 'application/json', Authorization: 'Bearer ' + jsAuthTok }},
+  body: JSON.stringify({{ pairing_id: pairingId }}),
+}}), env);
+if (consumed.status !== 200) throw new Error('Expected 200 on ack-consumed');
+
+const pa3 = await (await worker.fetch(new Request('https://relay.test/pull-actions?pairing_id=' + pairingId, {{
+  headers: {{ Authorization: 'Bearer ' + jsAuthTok }},
+}}), env)).json();
+if (pa3.status !== 'empty') throw new Error('Expected empty queue after ack-consumed');
 """,
         encoding="utf-8",
     )
 
     proc = subprocess.run([node_bin, str(js_script)], check=False, capture_output=True, text=True)
-    assert proc.returncode == 0, proc.stderr
+    assert proc.returncode == 0, proc.stderr + proc.stdout
 
     js_env = json.loads(out_path.read_text(encoding="utf-8"))
     opened = open_payload(js_env, secret)
-    assert opened["actions"] == [{"package_id": 101, "decision": "approved", "reason": "webcrypto_ok"}]
+    assert opened["actions"] == [{"package_id": 101, "decision": "approved", "reason": "webcrypto_v2_ok"}]
 
 
 def test_relay_bidirectional_api_and_autofill_bundle(

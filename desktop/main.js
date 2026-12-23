@@ -406,7 +406,7 @@ function compareSemver(a, b) {
 function checkGitHubLatestRelease() {
   return new Promise((resolve) => {
     const req = https.request(
-      'https://api.github.com/repos/LI-11230930/Nexstep/releases/latest',
+      'https://api.github.com/repos/LINK01LI/Nexstep/releases/latest',
       {
         method: 'GET',
         timeout: 5500,
@@ -431,7 +431,7 @@ function checkGitHubLatestRelease() {
               has_update: hasUpdate,
               installer_name: setupAsset ? setupAsset.name : null,
               installer_url: setupAsset ? setupAsset.browser_download_url : null,
-              html_url: parsed.html_url || 'https://github.com/LI-11230930/Nexstep/releases',
+              html_url: parsed.html_url || 'https://github.com/LINK01LI/Nexstep/releases',
             });
           } catch {
             resolve({ ok: false, current_version: app.getVersion(), error: 'parse_error' });

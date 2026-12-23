@@ -222,8 +222,8 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# 涓汉瑙勫垝涓庢晱鎰熻祫鏂欙細涓嶄笂浼犲埌鍏紑浠撳簱
-璇ユ枃浠跺す绂佹涓婁紶github/
+# 个人规划与敏感资料：不上传到公开仓库
+该文件夹禁止上传github/
 job_agent_plan.md
 *.local.md
 .env

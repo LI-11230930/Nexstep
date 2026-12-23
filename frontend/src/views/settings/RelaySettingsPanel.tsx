@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Copy, DownloadCloud, QrCode, RefreshCw, ShieldCheck, UploadCloud } from 'lucide-react'
+import { Copy, DownloadCloud, KeyRound, QrCode, RefreshCw, ShieldAlert, ShieldCheck, UploadCloud } from 'lucide-react'
 import QRCode from 'qrcode'
 import { api, type AppSettingsPayload } from '../../lib/api'
 import { Badge } from '../../components/ui/Badge'
@@ -82,12 +82,38 @@ export function RelaySettingsPanel({
     last_error: string
   } | null>(null)
 
+  const isRelayEndpointSafe = useMemo(() => {
+    const raw = relayEndpoint.trim()
+    if (!raw) return true
+    try {
+      const u = new URL(raw)
+      if (u.protocol === 'https:') return true
+      if (u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1')) {
+        return true
+      }
+      return false
+    } catch {
+      return false
+    }
+  }, [relayEndpoint])
+
   const mobileLink = useMemo(() => {
     const base = relayEndpoint.trim().replace(/\/+$/, '')
-    if (!base || !/^https?:\/\//i.test(base)) return ''
+    if (!base || !isRelayEndpointSafe || !/^https?:\/\//i.test(base)) return ''
     const pid = relayPairingId.trim()
     return pid ? `${base}/?pairing_id=${encodeURIComponent(pid)}` : `${base}/`
-  }, [relayEndpoint, relayPairingId])
+  }, [relayEndpoint, relayPairingId, isRelayEndpointSafe])
+
+  const generateStrongSecret = useCallback(() => {
+    const bytes = new Uint8Array(24)
+    window.crypto.getRandomValues(bytes)
+    let bin = ''
+    for (let i = 0; i < bytes.length; i += 1) bin += String.fromCharCode(bytes[i])
+    const generated = btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
+    setRelaySecretInput(generated)
+    setDirty(true)
+    onToast('已生成 32 位高强度随机加密口令，请保存后同步记录到你的密码管理器', 'ok')
+  }, [onToast, setDirty, setRelaySecretInput])
 
   useEffect(() => {
     if (!mobileLink) {
@@ -200,6 +226,12 @@ export function RelaySettingsPanel({
             }}
             className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-1)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
           />
+          {!isRelayEndpointSafe && (
+            <span className="flex items-center gap-1 text-[11px] text-[var(--rose)]">
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+              远端中继必须使用 HTTPS 地址（仅本机 127.0.0.1 / localhost 允许 HTTP 调试）
+            </span>
+          )}
         </label>
 
         <label className="space-y-1 text-[12px]">
@@ -220,24 +252,39 @@ export function RelaySettingsPanel({
         </label>
 
         <label className="space-y-1 text-[12px]">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="font-medium text-[var(--text-primary)]">端到端加密密码（仅存本机 .env）</span>
-            {data?.cloud_relay?.relay_secret_set && (
-              <span className="font-mono text-[10.5px] text-emerald-600 dark:text-emerald-400">
-                已设置 {data.cloud_relay.relay_secret_masked}
-              </span>
-            )}
+            <div className="flex items-center gap-2">
+              {data?.cloud_relay?.relay_secret_set && (
+                <span className="font-mono text-[10.5px] text-emerald-600 dark:text-emerald-400">
+                  已设置 {data.cloud_relay.relay_secret_masked}
+                </span>
+              )}
+              <button
+                type="button"
+                onClick={generateStrongSecret}
+                className="inline-flex items-center gap-1 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--accent)] hover:bg-[var(--bg-surface-2)]"
+              >
+                <KeyRound className="h-3 w-3" />
+                生成强密码
+              </button>
+            </div>
           </div>
           <input
             type="password"
             value={relaySecretInput}
-            placeholder={data?.cloud_relay?.relay_secret_set ? '留空保持原密码，输入则更新' : '输入强密码（手机端需填相同密码解密）'}
+            placeholder={data?.cloud_relay?.relay_secret_set ? '留空保持原密码，输入则更新' : '至少 12 位强密码（推荐点击右侧生成）'}
             onChange={(e) => {
               setRelaySecretInput(e.target.value)
               setDirty(true)
             }}
             className="w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface-1)] px-3 py-2 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--accent)]"
           />
+          {relaySecretInput.trim().length > 0 && relaySecretInput.trim().length < 12 && (
+            <span className="block text-[10.5px] text-[var(--rose)]">
+              当前密码少于 12 位，保存时将被拒绝，请加长或使用「生成强密码」。
+            </span>
+          )}
         </label>
       </div>
 

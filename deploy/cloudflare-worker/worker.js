@@ -11,13 +11,33 @@
  * - KV Namespace binding name: `RELAY_KV`
  */
 
-const CORS_HEADERS = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Authorization",
+const SECURITY_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "no-referrer",
+  "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
 };
 
+const MOBILE_CSP =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+  "img-src data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
 const MAX_BODY_BYTES = 512 * 1024;
+const AUTH_TTL_SECONDS = 180 * 86400;
+
+function corsHeadersFor(request, env) {
+  const allowOrigin = String((env && env.ALLOWED_ORIGIN) || "").trim();
+  const origin = String((request && request.headers.get("origin")) || "").trim();
+  const headers = {
+    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    Vary: "Origin",
+  };
+  if (allowOrigin && (allowOrigin === "*" || origin === allowOrigin)) {
+    headers["Access-Control-Allow-Origin"] = allowOrigin;
+  }
+  return headers;
+}
 
 function constantTimeEqual(a, b) {
   const sa = String(a || "");
@@ -41,51 +61,77 @@ function extractBearerToken(request) {
   return m ? m[1].trim() : "";
 }
 
-async function verifyWriteAuth(request, env, pid) {
+async function verifyAuth(request, env, pid, { allowClaim = false } = {}) {
   const token = extractBearerToken(request);
   const configuredToken = String((env && env.RELAY_WRITE_TOKEN) || "").trim();
   if (configuredToken) {
     if (!token || !constantTimeEqual(token, configuredToken)) {
-      return jsonResponse({ status: "error", code: "unauthorized", error: "写入鉴权失败：无效的写令牌" }, 401);
+      return jsonResponse({ status: "error", code: "unauthorized", error: "鉴权失败：无效令牌" }, 401, request, env);
     }
     return null;
   }
   if (!token || token.length < 32) {
     return jsonResponse(
-      { status: "error", code: "missing_auth", error: "缺少写入鉴权令牌（需由账户名与端到端密码派生）" },
+      { status: "error", code: "missing_auth", error: "缺少鉴权令牌（需由账户名与端到端密码派生）" },
       401,
+      request,
+      env,
     );
   }
   const tokenHash = await sha256Hex(token);
   const authKey = `auth:${pid}`;
   const existingHash = await env.RELAY_KV.get(authKey);
   if (!existingHash) {
-    // Legacy guard: if a batch already exists for this pairing_id without an auth record, still reserve permanently on first verified claim.
-    await env.RELAY_KV.put(authKey, tokenHash);
+    if (!allowClaim) {
+      return jsonResponse(
+        { status: "error", code: "not_found_or_unauthorized", error: "该账户名尚未初始化或鉴权失败" },
+        401,
+        request,
+        env,
+      );
+    }
+    await env.RELAY_KV.put(authKey, tokenHash, { expirationTtl: AUTH_TTL_SECONDS });
     return null;
   }
   if (!constantTimeEqual(tokenHash, existingHash)) {
     return jsonResponse(
       {
         status: "error",
-        code: "pairing_id_taken",
-        error: "该账户名（pairing_id）已被占用，不允许重复使用，请更换独立账户名或核对原密码。",
+        code: allowClaim ? "pairing_id_taken" : "unauthorized",
+        error: allowClaim
+          ? "该账户名（pairing_id）已被占用，不允许重复使用，请更换独立账户名或核对原密码。"
+          : "鉴权未通过：账户名或端到端密码不匹配。",
       },
-      409,
+      allowClaim ? 409 : 401,
+      request,
+      env,
     );
+  }
+  if (allowClaim) {
+    await env.RELAY_KV.put(authKey, existingHash, { expirationTtl: AUTH_TTL_SECONDS });
   }
   return null;
 }
 
-function jsonResponse(payload, status = 200) {
+function jsonResponse(payload, status = 200, request = null, env = null) {
   return new Response(JSON.stringify(payload), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
       "Cache-Control": "no-store",
-      ...CORS_HEADERS,
+      ...SECURITY_HEADERS,
+      ...(request ? corsHeadersFor(request, env) : {}),
     },
   });
+}
+
+function parseJsonBody(raw) {
+  try {
+    const parsed = JSON.parse(raw || "{}");
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 function cleanPairingId(raw) {
@@ -648,41 +694,82 @@ function renderMobileHtml() {
     for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
     return btoa(bin).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/g, '');
   };
-  async function deriveAesKey(secret) {
+  const KDF_NAME = 'PBKDF2-SHA256';
+  const KDF_ITERATIONS = 600000;
+  const MAX_KDF_ITERATIONS = 2000000;
+
+  function buildAadV2(v, alg, pid, kdf, iter, saltB64, createdAt) {
+    return enc.encode('v=' + v + '|alg=' + alg + '|pid=' + pid + '|kdf=' + kdf + '|iter=' + iter + '|salt=' + saltB64 + '|created_at=' + createdAt);
+  }
+  async function deriveAesKeyV1(secret) {
     if (!window.crypto || !crypto.subtle) throw new Error('当前浏览器不支持 WebCrypto（请使用 HTTPS 访问）');
     const raw = enc.encode((secret || '').trim());
     if (!raw.length) throw new Error('请先输入端到端加密口令');
     const digest = await crypto.subtle.digest('SHA-256', raw);
-    return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+    return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['decrypt']);
+  }
+  async function deriveAesKeyV2(secret, saltBytes, iterations) {
+    if (!window.crypto || !crypto.subtle) throw new Error('当前浏览器不支持 WebCrypto（请使用 HTTPS 访问）');
+    const clean = (secret || '').trim();
+    if (!clean) throw new Error('请先输入端到端加密口令');
+    if (iterations < 100000 || iterations > MAX_KDF_ITERATIONS) throw new Error('不支持的 KDF 迭代次数');
+    const baseKey = await crypto.subtle.importKey('raw', enc.encode(clean), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: saltBytes, iterations }, baseKey, 256);
+    return crypto.subtle.importKey('raw', bits, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
   }
   async function openEnvelope(envelope, secret) {
     if (!envelope || envelope.alg !== 'AES-256-GCM') throw new Error('无效密文格式');
-    const key = await deriveAesKey(secret);
     const iv = b64uToBytes(String(envelope.nonce || ''));
     const ct = b64uToBytes(String(envelope.ciphertext || ''));
     const pid = String(envelope.pairing_id || '');
+    const ver = Number(envelope.v || 1);
+    let key;
     const params = { name: 'AES-GCM', iv, tagLength: 128 };
-    if (pid) params.additionalData = enc.encode(pid);
+    if (ver >= 2 || envelope.kdf === KDF_NAME) {
+      const kdf = String(envelope.kdf || KDF_NAME);
+      if (kdf !== KDF_NAME) throw new Error('不支持的 KDF 算法');
+      const iter = Number(envelope.iterations || KDF_ITERATIONS);
+      const saltB64 = String(envelope.salt || '');
+      const saltBytes = b64uToBytes(saltB64);
+      const createdAt = String(envelope.created_at || '');
+      key = await deriveAesKeyV2(secret, saltBytes, iter);
+      params.additionalData = buildAadV2(ver, 'AES-256-GCM', pid, kdf, iter, saltB64, createdAt);
+    } else {
+      key = await deriveAesKeyV1(secret);
+      if (pid) params.additionalData = enc.encode(pid);
+    }
     const plain = await crypto.subtle.decrypt(params, key, ct);
     return JSON.parse(dec.decode(plain));
   }
+  const authTokCache = new Map();
   async function deriveAuthToken(secret, pairingId) {
     const cleanSecret = (secret || '').trim();
     const cleanPid = (pairingId || '').trim();
     if (!cleanSecret || !cleanPid) return '';
-    const buf = await crypto.subtle.digest('SHA-256', enc.encode('job-auto-relay-auth:v1:' + cleanPid + ':' + cleanSecret));
-    return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+    const ck = cleanPid + '\\0' + cleanSecret;
+    if (authTokCache.has(ck)) return authTokCache.get(ck);
+    const saltBuf = await crypto.subtle.digest('SHA-256', enc.encode('job-auto-relay-auth:v2:' + cleanPid));
+    const baseKey = await crypto.subtle.importKey('raw', enc.encode(cleanSecret), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new Uint8Array(saltBuf), iterations: KDF_ITERATIONS }, baseKey, 256);
+    const tok = Array.from(new Uint8Array(bits), (b) => b.toString(16).padStart(2, '0')).join('');
+    authTokCache.set(ck, tok);
+    return tok;
   }
   async function sealEnvelope(data, secret, pairingId) {
-    const key = await deriveAesKey(secret);
+    const saltBytes = crypto.getRandomValues(new Uint8Array(16));
+    const saltB64 = bytesToB64u(saltBytes);
+    const createdAt = new Date().toISOString();
+    const key = await deriveAesKeyV2(secret, saltBytes, KDF_ITERATIONS);
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const plain = enc.encode(JSON.stringify(data));
-    const params = { name: 'AES-GCM', iv, tagLength: 128 };
-    if (pairingId) params.additionalData = enc.encode(pairingId);
+    const params = {
+      name: 'AES-GCM', iv, tagLength: 128,
+      additionalData: buildAadV2(2, 'AES-256-GCM', pairingId, KDF_NAME, KDF_ITERATIONS, saltB64, createdAt),
+    };
     const ctBuf = await crypto.subtle.encrypt(params, key, plain);
     return {
-      v: 1, alg: 'AES-256-GCM', pairing_id: pairingId,
-      created_at: new Date().toISOString(),
+      v: 2, alg: 'AES-256-GCM', kdf: KDF_NAME, iterations: KDF_ITERATIONS, salt: saltB64,
+      pairing_id: pairingId, created_at: createdAt,
       nonce: bytesToB64u(iv), ciphertext: bytesToB64u(new Uint8Array(ctBuf)),
     };
   }
@@ -932,7 +1019,9 @@ function renderMobileHtml() {
       try { localStorage.setItem(PID_KEY, pairingId); } catch (_) {}
       btn.disabled = true;
       showStatus('正在拉取云端密文并在本机浏览器解密...', '');
-      const resp = await fetch(window.location.origin + '/pull-batch?pairing_id=' + encodeURIComponent(pairingId));
+      const authToken = await deriveAuthToken(secret, pairingId);
+      const headers = authToken ? { Authorization: 'Bearer ' + authToken } : {};
+      const resp = await fetch(window.location.origin + '/pull-batch?pairing_id=' + encodeURIComponent(pairingId), { headers });
       if (!resp.ok) {
         let errMsg = 'HTTP ' + resp.status;
         try { const ej = await resp.json(); if (ej && ej.error) errMsg = ej.error; } catch (_) {}
@@ -1006,19 +1095,24 @@ function renderMobileHtml() {
 export default {
   async fetch(request, env) {
     if (request.method === "OPTIONS") {
-      return new Response(null, { status: 204, headers: CORS_HEADERS });
+      return new Response(null, { status: 204, headers: { ...SECURITY_HEADERS, ...corsHeadersFor(request, env) } });
     }
 
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
 
     if (request.method === "GET" && (path === "/health" || (path === "/" && !(request.headers.get("accept") || "").includes("text/html")))) {
-      return jsonResponse({
-        status: "ok",
-        provider: "cloudflare_worker_kv",
-        service: "job-auto-relay",
-        kv_bound: Boolean(env && env.RELAY_KV),
-      });
+      return jsonResponse(
+        {
+          status: "ok",
+          provider: "cloudflare_worker_kv",
+          service: "job-auto-relay",
+          kv_bound: Boolean(env && env.RELAY_KV),
+        },
+        200,
+        request,
+        env,
+      );
     }
 
     if (request.method === "GET" && (path === "/mobile" || path === "/")) {
@@ -1027,24 +1121,31 @@ export default {
         headers: {
           "Content-Type": "text/html; charset=utf-8",
           "Cache-Control": "no-store",
+          "Content-Security-Policy": MOBILE_CSP,
+          ...SECURITY_HEADERS,
         },
       });
     }
 
     if (!env || !env.RELAY_KV) {
-      return jsonResponse({ status: "error", error: "Missing RELAY_KV namespace binding" }, 500);
+      return jsonResponse({ status: "error", error: "Missing RELAY_KV namespace binding" }, 500, request, env);
     }
 
     if (request.method === "GET" && path === "/check-pairing") {
       const pid = cleanPairingId(url.searchParams.get("pairing_id"));
       if (!pid) {
-        return jsonResponse({ status: "error", code: "invalid_pairing_id", error: "账户名格式无效（仅支持字母、数字、点、下划线、短横线）" }, 400);
+        return jsonResponse(
+          { status: "error", code: "invalid_pairing_id", error: "账户名格式无效（仅支持字母、数字、点、下划线、短横线）" },
+          400,
+          request,
+          env,
+        );
       }
       const existingHash = await env.RELAY_KV.get(`auth:${pid}`);
       if (!existingHash) {
         const existingBatch = await env.RELAY_KV.get(`batch:${pid}`);
         if (!existingBatch) {
-          return jsonResponse({ status: "ok", state: "available", pairing_id: pid, message: "该账户名可用" });
+          return jsonResponse({ status: "ok", state: "available", pairing_id: pid, message: "该账户名可用" }, 200, request, env);
         }
         return jsonResponse(
           {
@@ -1055,13 +1156,15 @@ export default {
             error: "该账户名（pairing_id）已被占用，不允许重复使用，请更换独立账户名或核对原密码。",
           },
           409,
+          request,
+          env,
         );
       }
       const token = extractBearerToken(request);
       if (token && token.length >= 32) {
         const tokenHash = await sha256Hex(token);
         if (constantTimeEqual(tokenHash, existingHash)) {
-          return jsonResponse({ status: "ok", state: "owned", pairing_id: pid, message: "账户名校验通过" });
+          return jsonResponse({ status: "ok", state: "owned", pairing_id: pid, message: "账户名校验通过" }, 200, request, env);
         }
       }
       return jsonResponse(
@@ -1073,69 +1176,99 @@ export default {
           error: "该账户名（pairing_id）已被占用，不允许重复使用，请更换独立账户名或核对原密码。",
         },
         409,
+        request,
+        env,
       );
     }
 
     if (request.method === "POST" && path === "/push-batch") {
       const raw = await request.text();
       if (raw.length > MAX_BODY_BYTES) {
-        return jsonResponse({ status: "error", error: "Envelope exceeds 512KB limit" }, 413);
+        return jsonResponse({ status: "error", error: "Envelope exceeds 512KB limit" }, 413, request, env);
       }
-      const body = JSON.parse(raw || "{}");
+      const body = parseJsonBody(raw);
+      if (!body) {
+        return jsonResponse({ status: "error", error: "Invalid JSON body" }, 400, request, env);
+      }
       const envelope = body.envelope;
       const pid = cleanPairingId(envelope && envelope.pairing_id);
       if (!pid || !envelope || envelope.alg !== "AES-256-GCM" || !envelope.ciphertext) {
-        return jsonResponse({ status: "error", error: "Invalid AES-256-GCM envelope or pairing_id" }, 400);
+        return jsonResponse({ status: "error", error: "Invalid AES-256-GCM envelope or pairing_id" }, 400, request, env);
       }
       const ttl = resolveTtlSeconds(body.ttl_days);
-      const authErr = await verifyWriteAuth(request, env, pid);
+      const authErr = await verifyAuth(request, env, pid, { allowClaim: true });
       if (authErr) return authErr;
       await env.RELAY_KV.put(`batch:${pid}`, JSON.stringify(envelope), { expirationTtl: ttl });
-      return jsonResponse({ status: "ok", pairing_id: pid, ttl_seconds: ttl });
+      return jsonResponse({ status: "ok", pairing_id: pid, ttl_seconds: ttl }, 200, request, env);
     }
 
     if (request.method === "GET" && path === "/pull-batch") {
       const pid = cleanPairingId(url.searchParams.get("pairing_id"));
-      if (!pid) return jsonResponse({ status: "error", error: "Invalid pairing_id" }, 400);
+      if (!pid) return jsonResponse({ status: "error", error: "Invalid pairing_id" }, 400, request, env);
+      const authErr = await verifyAuth(request, env, pid, { allowClaim: false });
+      if (authErr) return authErr;
       const envelope = await env.RELAY_KV.get(`batch:${pid}`, { type: "json" });
-      if (!envelope) return jsonResponse({ status: "empty", envelope: null });
-      return jsonResponse({ status: "ok", envelope });
+      if (!envelope) return jsonResponse({ status: "empty", envelope: null }, 200, request, env);
+      return jsonResponse({ status: "ok", envelope }, 200, request, env);
     }
 
     if (request.method === "POST" && path === "/ack-actions") {
       const raw = await request.text();
       if (raw.length > MAX_BODY_BYTES) {
-        return jsonResponse({ status: "error", error: "Envelope exceeds 512KB limit" }, 413);
+        return jsonResponse({ status: "error", error: "Envelope exceeds 512KB limit" }, 413, request, env);
       }
-      const body = JSON.parse(raw || "{}");
+      const body = parseJsonBody(raw);
+      if (!body) {
+        return jsonResponse({ status: "error", error: "Invalid JSON body" }, 400, request, env);
+      }
       const envelope = body.envelope;
       const pid = cleanPairingId(envelope && envelope.pairing_id);
       if (!pid || !envelope || envelope.alg !== "AES-256-GCM" || !envelope.ciphertext) {
-        return jsonResponse({ status: "error", error: "Invalid AES-256-GCM envelope or pairing_id" }, 400);
+        return jsonResponse({ status: "error", error: "Invalid AES-256-GCM envelope or pairing_id" }, 400, request, env);
       }
-      const authErr = await verifyWriteAuth(request, env, pid);
+      const authErr = await verifyAuth(request, env, pid, { allowClaim: false });
       if (authErr) return authErr;
       const existing = (await env.RELAY_KV.get(`actions:${pid}`, { type: "json" })) || [];
       const queue = Array.isArray(existing) ? existing.slice(-19) : [existing];
       queue.push(envelope);
       await env.RELAY_KV.put(`actions:${pid}`, JSON.stringify(queue), { expirationTtl: 7 * 86400 });
-      return jsonResponse({ status: "ok", pairing_id: pid, queued: queue.length });
+      return jsonResponse({ status: "ok", pairing_id: pid, queued: queue.length }, 200, request, env);
     }
 
     if (request.method === "GET" && path === "/pull-actions") {
       const pid = cleanPairingId(url.searchParams.get("pairing_id"));
-      if (!pid) return jsonResponse({ status: "error", error: "Invalid pairing_id" }, 400);
+      if (!pid) return jsonResponse({ status: "error", error: "Invalid pairing_id" }, 400, request, env);
+      const authErr = await verifyAuth(request, env, pid, { allowClaim: false });
+      if (authErr) return authErr;
       const stored = await env.RELAY_KV.get(`actions:${pid}`, { type: "json" });
-      if (!stored) return jsonResponse({ status: "empty", envelope: null, envelopes: [] });
-      await env.RELAY_KV.delete(`actions:${pid}`);
+      if (!stored) return jsonResponse({ status: "empty", envelope: null, envelopes: [] }, 200, request, env);
       const envelopes = Array.isArray(stored) ? stored : [stored];
-      return jsonResponse({
-        status: "ok",
-        envelope: envelopes[envelopes.length - 1] || null,
-        envelopes,
-      });
+      return jsonResponse(
+        {
+          status: "ok",
+          envelope: envelopes[envelopes.length - 1] || null,
+          envelopes,
+        },
+        200,
+        request,
+        env,
+      );
     }
 
-    return jsonResponse({ status: "not_found" }, 404);
+    if (request.method === "POST" && path === "/ack-consumed") {
+      const raw = await request.text();
+      if (raw.length > MAX_BODY_BYTES) {
+        return jsonResponse({ status: "error", error: "Payload exceeds 512KB limit" }, 413, request, env);
+      }
+      const body = parseJsonBody(raw);
+      const pid = cleanPairingId(body && body.pairing_id);
+      if (!pid) return jsonResponse({ status: "error", error: "Invalid pairing_id" }, 400, request, env);
+      const authErr = await verifyAuth(request, env, pid, { allowClaim: false });
+      if (authErr) return authErr;
+      await env.RELAY_KV.delete(`actions:${pid}`);
+      return jsonResponse({ status: "ok", pairing_id: pid, cleared: true }, 200, request, env);
+    }
+
+    return jsonResponse({ status: "not_found" }, 404, request, env);
   },
 };

@@ -472,41 +472,86 @@ _RELAY_MOBILE_TEMPLATE = r"""<!doctype html>
     for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
     return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
   };
-  async function deriveAesKey(secret) {
+  const KDF_NAME = 'PBKDF2-SHA256';
+  const KDF_ITERATIONS = 600000;
+  const MAX_KDF_ITERATIONS = 2000000;
+  const localApiToken = (document.querySelector('meta[name="job-auto-token"]')?.getAttribute('content') || '').trim();
+
+  function isSameOriginStubBase(baseUrl) {
+    return baseUrl === (window.location.origin + FALLBACK_BASE);
+  }
+  function buildAadV2(v, alg, pid, kdf, iter, saltB64, createdAt) {
+    return enc.encode('v=' + v + '|alg=' + alg + '|pid=' + pid + '|kdf=' + kdf + '|iter=' + iter + '|salt=' + saltB64 + '|created_at=' + createdAt);
+  }
+  async function deriveAesKeyV1(secret) {
     if (!window.crypto || !crypto.subtle) throw new Error('当前浏览器不支持 WebCrypto（请使用 HTTPS 或 localhost 访问）');
     const raw = enc.encode((secret || '').trim());
     if (!raw.length) throw new Error('请先输入端到端加密口令');
     const digest = await crypto.subtle.digest('SHA-256', raw);
-    return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+    return crypto.subtle.importKey('raw', digest, { name: 'AES-GCM' }, false, ['decrypt']);
+  }
+  async function deriveAesKeyV2(secret, saltBytes, iterations) {
+    if (!window.crypto || !crypto.subtle) throw new Error('当前浏览器不支持 WebCrypto（请使用 HTTPS 或 localhost 访问）');
+    const clean = (secret || '').trim();
+    if (!clean) throw new Error('请先输入端到端加密口令');
+    if (iterations < 100000 || iterations > MAX_KDF_ITERATIONS) throw new Error('不支持的 KDF 迭代次数');
+    const baseKey = await crypto.subtle.importKey('raw', enc.encode(clean), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: saltBytes, iterations }, baseKey, 256);
+    return crypto.subtle.importKey('raw', bits, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
   }
   async function openEnvelope(envelope, secret) {
     if (!envelope || envelope.alg !== 'AES-256-GCM') throw new Error('无效密文格式');
-    const key = await deriveAesKey(secret);
     const iv = b64uToBytes(String(envelope.nonce || ''));
     const ct = b64uToBytes(String(envelope.ciphertext || ''));
     const pid = String(envelope.pairing_id || '');
+    const ver = Number(envelope.v || 1);
+    let key;
     const params = { name: 'AES-GCM', iv, tagLength: 128 };
-    if (pid) params.additionalData = enc.encode(pid);
+    if (ver >= 2 || envelope.kdf === KDF_NAME) {
+      const kdf = String(envelope.kdf || KDF_NAME);
+      if (kdf !== KDF_NAME) throw new Error('不支持的 KDF 算法');
+      const iter = Number(envelope.iterations || KDF_ITERATIONS);
+      const saltB64 = String(envelope.salt || '');
+      const saltBytes = b64uToBytes(saltB64);
+      const createdAt = String(envelope.created_at || '');
+      key = await deriveAesKeyV2(secret, saltBytes, iter);
+      params.additionalData = buildAadV2(ver, 'AES-256-GCM', pid, kdf, iter, saltB64, createdAt);
+    } else {
+      key = await deriveAesKeyV1(secret);
+      if (pid) params.additionalData = enc.encode(pid);
+    }
     const plain = await crypto.subtle.decrypt(params, key, ct);
     return JSON.parse(dec.decode(plain));
   }
+  const authTokCache = new Map();
   async function deriveAuthToken(secret, pairingId) {
     const cleanSecret = (secret || '').trim();
     const cleanPid = (pairingId || '').trim();
     if (!cleanSecret || !cleanPid) return '';
-    const buf = await crypto.subtle.digest('SHA-256', enc.encode('job-auto-relay-auth:v1:' + cleanPid + ':' + cleanSecret));
-    return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, '0')).join('');
+    const ck = cleanPid + '\0' + cleanSecret;
+    if (authTokCache.has(ck)) return authTokCache.get(ck);
+    const saltBuf = await crypto.subtle.digest('SHA-256', enc.encode('job-auto-relay-auth:v2:' + cleanPid));
+    const baseKey = await crypto.subtle.importKey('raw', enc.encode(cleanSecret), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: new Uint8Array(saltBuf), iterations: KDF_ITERATIONS }, baseKey, 256);
+    const tok = Array.from(new Uint8Array(bits), (b) => b.toString(16).padStart(2, '0')).join('');
+    authTokCache.set(ck, tok);
+    return tok;
   }
   async function sealEnvelope(data, secret, pairingId) {
-    const key = await deriveAesKey(secret);
+    const saltBytes = crypto.getRandomValues(new Uint8Array(16));
+    const saltB64 = bytesToB64u(saltBytes);
+    const createdAt = new Date().toISOString();
+    const key = await deriveAesKeyV2(secret, saltBytes, KDF_ITERATIONS);
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const plain = enc.encode(JSON.stringify(data));
-    const params = { name: 'AES-GCM', iv, tagLength: 128 };
-    if (pairingId) params.additionalData = enc.encode(pairingId);
+    const params = {
+      name: 'AES-GCM', iv, tagLength: 128,
+      additionalData: buildAadV2(2, 'AES-256-GCM', pairingId, KDF_NAME, KDF_ITERATIONS, saltB64, createdAt),
+    };
     const ctBuf = await crypto.subtle.encrypt(params, key, plain);
     return {
-      v: 1, alg: 'AES-256-GCM', pairing_id: pairingId,
-      created_at: new Date().toISOString(),
+      v: 2, alg: 'AES-256-GCM', kdf: KDF_NAME, iterations: KDF_ITERATIONS, salt: saltB64,
+      pairing_id: pairingId, created_at: createdAt,
       nonce: bytesToB64u(iv), ciphertext: bytesToB64u(new Uint8Array(ctBuf)),
     };
   }
@@ -692,7 +737,15 @@ _RELAY_MOBILE_TEMPLATE = r"""<!doctype html>
       if (!pairingId) throw new Error('请输入设备配对 ID（账户名）');
       btn.disabled = true;
       showStatus('正在拉取云端密文并在本机浏览器解密...', '');
-      const resp = await fetch(resolveBase() + '/pull-batch?pairing_id=' + encodeURIComponent(pairingId));
+      const base = resolveBase();
+      const headers = {};
+      if (!isSameOriginStubBase(base)) {
+        const authToken = await deriveAuthToken(secret, pairingId);
+        if (authToken) headers['Authorization'] = 'Bearer ' + authToken;
+      } else if (localApiToken) {
+        headers['X-JobAuto-Token'] = localApiToken;
+      }
+      const resp = await fetch(base + '/pull-batch?pairing_id=' + encodeURIComponent(pairingId), { headers });
       if (!resp.ok) {
         let errMsg = 'HTTP ' + resp.status;
         try { const ej = await resp.json(); if (ej && ej.error) errMsg = ej.error; } catch (_) {}
@@ -731,10 +784,15 @@ _RELAY_MOBILE_TEMPLATE = r"""<!doctype html>
       btn.disabled = true;
       showStatus('正在加密并回传 ' + actions.length + ' 条审批决策...', '');
       const envelope = await sealEnvelope({ actions, submitted_at: new Date().toISOString() }, secret, pairingId);
+      const base = resolveBase();
       const authToken = await deriveAuthToken(secret, pairingId);
       const headers = { 'Content-Type': 'application/json' };
-      if (authToken) headers['Authorization'] = 'Bearer ' + authToken;
-      const resp = await fetch(resolveBase() + '/ack-actions', {
+      if (isSameOriginStubBase(base) && localApiToken) {
+        headers['X-JobAuto-Token'] = localApiToken;
+      } else if (authToken) {
+        headers['Authorization'] = 'Bearer ' + authToken;
+      }
+      const resp = await fetch(base + '/ack-actions', {
         method: 'POST', headers, body: JSON.stringify({ envelope }),
       });
       if (!resp.ok) {

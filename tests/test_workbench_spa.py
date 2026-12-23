@@ -107,6 +107,7 @@ def test_relay_write_auth_and_no_innerhtml_xss() -> None:
     mobile_py = (repo_root / "src" / "job_agent" / "relay_mobile_ui.py").read_text(encoding="utf-8")
     assert ".innerHTML" not in worker_js
     assert ".innerHTML" not in mobile_py
-    assert "verifyWriteAuth" in worker_js
+    assert "verifyAuth" in worker_js
+    assert "/ack-consumed" in worker_js
 
 

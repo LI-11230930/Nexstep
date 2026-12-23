@@ -6,6 +6,7 @@ import hashlib
 import html as _html
 import ipaddress
 import re
+import socket
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -111,7 +112,37 @@ def normalize_logo_url(raw_url: str, base_url: str = "") -> str:
     return val
 
 
-def is_safe_logo_url(url: str) -> bool:
+def _is_public_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return not (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
+def _resolve_host_is_public(host: str) -> bool:
+    """Resolve DNS records for host and ensure all returned IPs are publicly routable."""
+    try:
+        infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    except OSError:
+        return False
+    if not infos:
+        return False
+    for info in infos:
+        addr = info[4][0]
+        try:
+            ip = ipaddress.ip_address(addr)
+        except ValueError:
+            return False
+        if not _is_public_ip(ip):
+            return False
+    return True
+
+
+def is_safe_logo_url(url: str, *, resolve_dns: bool = False) -> bool:
     """Allow only public http/https URLs; reject loopback, private, and link-local hosts."""
     if not url:
         return False
@@ -128,18 +159,11 @@ def is_safe_logo_url(url: str) -> bool:
         return False
     try:
         ip = ipaddress.ip_address(host)
-        if (
-            ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_multicast
-            or ip.is_reserved
-            or ip.is_unspecified
-        ):
-            return False
+        return _is_public_ip(ip)
     except ValueError:
         # Hostname is a domain name rather than a literal IP address.
-        pass
+        if resolve_dns:
+            return _resolve_host_is_public(host)
     return True
 
 
@@ -235,8 +259,21 @@ def detect_image_type(data: bytes, content_type: str = "") -> tuple[str, str] | 
         return "ico", "image/x-icon"
 
     head = data[:512].lstrip().lower()
+    low_all = data.lower()
     ct_low = (content_type or "").lower()
-    if (b"<svg" in head and (b"xmlns=" in head or "svg" in ct_low)) and b"<script" not in data.lower():
+    unsafe_svg_markers = (
+        b"<script",
+        b"<foreignobject",
+        b"javascript:",
+        b"vbscript:",
+        b"data:text/html",
+    )
+    has_event_attr = bool(re.search(rb"\bon[a-z]+\s*=", low_all))
+    if (
+        (b"<svg" in head and (b"xmlns=" in head or "svg" in ct_low))
+        and not any(marker in low_all for marker in unsafe_svg_markers)
+        and not has_event_attr
+    ):
         return "svg", "image/svg+xml"
     return None
 
@@ -325,15 +362,29 @@ def get_or_fetch_company_logo(
     active_client = (
         client
         if client is not None
-        else httpx.Client(headers=_HEADERS, timeout=3.0, follow_redirects=True, trust_env=False)
+        else httpx.Client(headers=_HEADERS, timeout=3.0, follow_redirects=False, trust_env=False)
     )
     try:
         for cand_url in candidates[:3]:
             try:
-                parsed_c = urlparse(cand_url)
-                referer = f"{parsed_c.scheme}://{parsed_c.netloc}/"
-                resp = active_client.get(cand_url, headers={**_HEADERS, "Referer": referer})
-                if resp.status_code >= 400:
+                cur_url = cand_url
+                resp: httpx.Response | None = None
+                for _hop in range(4):
+                    if not is_safe_logo_url(cur_url, resolve_dns=(own_client)):
+                        resp = None
+                        break
+                    parsed_c = urlparse(cur_url)
+                    referer = f"{parsed_c.scheme}://{parsed_c.netloc}/"
+                    resp = active_client.get(cur_url, headers={**_HEADERS, "Referer": referer})
+                    if resp.status_code in {301, 302, 303, 307, 308}:
+                        loc = (resp.headers.get("location") or "").strip()
+                        if not loc:
+                            resp = None
+                            break
+                        cur_url = urljoin(cur_url, loc)
+                        continue
+                    break
+                if resp is None or resp.status_code >= 400:
                     continue
                 img_info = detect_image_type(resp.content, resp.headers.get("content-type", ""))
                 if img_info is None:

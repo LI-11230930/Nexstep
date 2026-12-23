@@ -103,7 +103,7 @@
 
 > **No Python, no Node.js, and no `.bat` scripts required** — both the Electron desktop shell and the local FastAPI/AI backend engine are bundled inside a single Windows release executable.
 
-1. Go to the **[GitHub Releases](https://github.com/LI-11230930/Job-auto/releases)** page and download the latest Windows package (you can verify integrity against `SHA256SUMS.txt` on the same release):
+1. Go to the **[GitHub Releases](https://github.com/LINK01LI/Nexstep/releases)** page and download the latest Windows package (you can verify integrity against `SHA256SUMS.txt` on the same release):
    - **`Job-auto Setup 1.8.0.exe`**: Standard Windows installer wizard with Desktop / Start Menu shortcuts.
    - **`Job-auto 1.8.0.exe`**: Single-file Portable executable — **double-click and run**; user data is stored neatly beside the executable in `Job-auto-Data`.
 2. On first launch without an API key, click **"载入示例体验数据"** (Load Demo Data) on the review screen to explore every feature immediately.
@@ -113,7 +113,7 @@
 
 - Requirements: **Python 3.12+**, **Node.js 20+**
 ```bash
-git clone https://github.com/LI-11230930/Job-auto.git
+git clone https://github.com/LINK01LI/Nexstep.git
 cd Job-auto
 ```
 For local Windows development, build the frontend bundle first (`cd frontend && npm ci && npm run build`), then launch via `python -m job_agent.cli up --app` or `cd desktop && npm start`. To rebuild the full zero-dependency `.exe` locally:

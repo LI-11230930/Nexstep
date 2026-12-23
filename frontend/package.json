@@ -1,7 +1,7 @@
 {
   "name": "job-auto-frontend",
   "private": true,
-  "version": "1.4.1",
+  "version": "1.4.2",
   "license": "SEE LICENSE IN ../LICENSE",
   "type": "module",
   "scripts": {
@@ -15,7 +15,7 @@
     "@types/qrcode": "^1.5.6",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "echarts": "^5.6.0",
+    "echarts": "^6.1.0",
     "lucide-react": "^0.475.0",
     "motion": "^14.14.0",
     "pdfjs-dist": "^6.5.438",

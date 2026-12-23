@@ -5,12 +5,12 @@
     <strong>100% 本地隐私 · 确定性反幻觉 · 一岗一页 A4 定制简历 · 免配 API Key 也能直接使用</strong>
   </p>
   <p>
-    <a href="https://github.com/LI-11230930/Nexstep/releases"><img src="https://img.shields.io/badge/Download-Windows%20.exe-2563eb?style=for-the-badge&logo=windows" alt="Download Windows Installer" /></a>
-    <a href="https://github.com/LI-11230930/Nexstep/releases"><img src="https://img.shields.io/badge/Extension-Edge%20%2F%20Chrome%20ZIP-0f766e?style=for-the-badge" alt="Download Edge Companion Extension" /></a>
-    <a href="https://github.com/LI-11230930/Nexstep/issues"><img src="https://img.shields.io/badge/Feedback-功能许愿池-f59e0b?style=for-the-badge" alt="Feature Requests & Issues" /></a>
+    <a href="https://github.com/LINK01LI/Nexstep/releases"><img src="https://img.shields.io/badge/Download-Windows%20.exe-2563eb?style=for-the-badge&logo=windows" alt="Download Windows Installer" /></a>
+    <a href="https://github.com/LINK01LI/Nexstep/releases"><img src="https://img.shields.io/badge/Extension-Edge%20%2F%20Chrome%20ZIP-0f766e?style=for-the-badge" alt="Download Edge Companion Extension" /></a>
+    <a href="https://github.com/LINK01LI/Nexstep/issues"><img src="https://img.shields.io/badge/Feedback-功能许愿池-f59e0b?style=for-the-badge" alt="Feature Requests & Issues" /></a>
   </p>
   <p>
-    <img src="https://img.shields.io/badge/Version-v1.4.1-121317?style=flat-square" alt="Version v1.4.1" />
+    <img src="https://img.shields.io/badge/Version-v1.4.2-121317?style=flat-square" alt="Version v1.4.2" />
     <img src="https://img.shields.io/badge/Desktop-Electron%20%2B%20FastAPI-2e1065?style=flat-square" alt="Electron + FastAPI" />
     <img src="https://img.shields.io/badge/Zero%20Key-采岗%2F初筛%2F排版全免费-059669?style=flat-square" alt="Zero Key Ready" />
     <img src="https://img.shields.io/badge/E2EE-AES--256--GCM-0f766e?style=flat-square" alt="AES-256-GCM" />
@@ -110,7 +110,7 @@
 
 > **无需安装 Python、Node.js，也无需任何命令行或脚本**——桌面客户端与本地 AI 后端引擎已完整封装进单一 Windows `.exe` 安装包。
 
-1. 前往本仓库的 **[GitHub Releases](https://github.com/LI-11230930/Nexstep/releases)** 下载最新版本（可对照同页面的 `SHA256SUMS.txt` 校验文件完整性）：
+1. 前往本仓库的 **[GitHub Releases](https://github.com/LINK01LI/Nexstep/releases)** 下载最新版本（可对照同页面的 `SHA256SUMS.txt` 校验文件完整性）：
    - **`Nexstep Setup *.exe`**：标准 Windows 安装向导，安装过程中可选择**是否同时配置 Nexstep Edge 伴侣扩展**（勾选「是」后会自动解压扩展目录并打开 `edge://extensions` 引导加载）；
    - **`Nexstep *.exe`**：单文件便携版（Portable），**双击即开即用**，所有个人数据与配置存放在同目录下的 `Nexstep-Data` 文件夹中，不污染系统；
    - **`Nexstep-Edge-Extension.zip`**（附属产品 · 独立下载）：官方 Edge / Chrome 伴侣扩展独立压缩包，无需重新下载安装包即可单独下载解压加载（详见 [扩展说明](extensions/job_auto_collector/README.md)）。
@@ -121,7 +121,7 @@
 
 - 环境要求：**Python 3.12+**、**Node.js 20+**
 ```bash
-git clone https://github.com/LI-11230930/Nexstep.git
+git clone https://github.com/LINK01LI/Nexstep.git
 cd Nexstep
 ```
 Windows 本机开发调试需先构建前端静态资源（`cd frontend && npm ci && npm run build`），随后可通过 `python -m job_agent.cli up --app` 或 `cd desktop && npm start` 启动桌面端；如需本地重新打包完整独立 `.exe`，可执行：
@@ -148,7 +148,7 @@ cd desktop && npm install && npx electron-builder --win portable nsis --publish 
 
 1. **安装 Nexstep Edge 伴侣扩展（可选附属插件）**：
    - 方式 A（安装包内选择）：运行 `Nexstep Setup *.exe` 时在提示中选择「是」，安装程序会自动将插件解压至安装目录 `Nexstep-Edge-Extension` 并自动打开目录与 `edge://extensions`，直接拖入即可加载；
-   - 方式 B（GitHub 独立下载）：在 [GitHub Releases](https://github.com/LI-11230930/Nexstep/releases) 单独下载 `Nexstep-Edge-Extension.zip` 解压后，打开 `edge://extensions` 开启「开发人员模式」→ 点击「加载解压缩的扩展」选择解压目录即可。
+   - 方式 B（GitHub 独立下载）：在 [GitHub Releases](https://github.com/LINK01LI/Nexstep/releases) 单独下载 `Nexstep-Edge-Extension.zip` 解压后，打开 `edge://extensions` 开启「开发人员模式」→ 点击「加载解压缩的扩展」选择解压目录即可。
 2. **开始采岗**：
    - 在 Nexstep 中启动本地服务后，在你常使用的 Edge 浏览器打开招聘网站搜索页/详情页，点击右上角 **Nexstep 伴侣扩展** 图标即可自动下拉/翻页采集并推送到本地工作区。
    - 也可使用公开校招源同步（`sync-campus` / `sync-public`）或手动导入单条 JD / 长招聘贴。
@@ -212,7 +212,7 @@ Job-auto/
 │   ├── main.js / preload.js / splash.html / build_backend.py
 │   └── package.json            # electron-builder Windows portable & NSIS 打包定义
 ├── extensions/
-│   └── job_auto_collector/     # Edge/Chrome 伴侣扩展（v1.4.1：采岗采集 + 辅助预填）
+│   └── job_auto_collector/     # Edge/Chrome 伴侣扩展（v1.4.2：采岗采集 + 辅助预填）
 ├── deploy/
 │   └── cloudflare-worker/      # Cloudflare Workers 零知识加密中转脚本与部署指南
 ├── config/                     # 仅包含脱敏示例配置（user_config.example.yaml / extensions.example.yaml）

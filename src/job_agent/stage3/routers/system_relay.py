@@ -9,6 +9,7 @@ from fastapi import APIRouter, HTTPException
 from fastapi.responses import HTMLResponse
 
 from ...config import load_user_config
+from ...http_security import inject_api_token_meta
 from ...launcher import bootstrap_workspace, collect_system_status
 from ...notifications import dispatch_notification
 from ...settings_store import (
@@ -44,9 +45,11 @@ def build_system_relay_router(ctx: WorkbenchContext) -> APIRouter:
         rc = cur_cfg.cloud_relay
         default_ep = rc.endpoint_url if (rc.enabled and rc.provider != "none") else ""
         return HTMLResponse(
-            render_relay_mobile_html(
-                default_endpoint=default_ep,
-                default_pairing_id=rc.pairing_id or "",
+            inject_api_token_meta(
+                render_relay_mobile_html(
+                    default_endpoint=default_ep,
+                    default_pairing_id=rc.pairing_id or "",
+                )
             ),
             headers={"Cache-Control": "no-store"},
         )

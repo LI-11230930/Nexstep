@@ -39,10 +39,16 @@ def build_data_dashboard_router(ctx: WorkbenchContext) -> APIRouter:
         if hit is None:
             raise HTTPException(status_code=404, detail="Company logo not available")
         logo_path, media_type = hit
+        headers = {
+            "Cache-Control": "public, max-age=86400",
+            "X-Content-Type-Options": "nosniff",
+        }
+        if media_type == "image/svg+xml":
+            headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
         return FileResponse(
             path=str(logo_path),
             media_type=media_type,
-            headers={"Cache-Control": "public, max-age=86400"},
+            headers=headers,
         )
 
 

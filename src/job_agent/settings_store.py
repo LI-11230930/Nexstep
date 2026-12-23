@@ -52,9 +52,9 @@ def _mask_secret(raw: str) -> str:
     text = (raw or "").strip()
     if not text:
         return ""
-    if len(text) <= 6:
+    if len(text) < 16:
         return "****"
-    return f"{text[:3]}...{text[-4:]}"
+    return f"{text[:2]}...{text[-2:]}"
 
 
 def _clean_env_val(raw: str) -> str:
@@ -139,7 +139,7 @@ def query_daily_email_schedule(*, force_refresh: bool = False) -> dict[str, Any]
                 return dict(_SCHEDULE_CACHE[1])
     try:
         ps_cmd = (
-            f"$t = Get-ScheduledTask -TaskName '{SCHEDULE_TASK_NAME}' -ErrorAction SilentlyContinue; "
+            "$t = Get-ScheduledTask -TaskName $env:JA_TASK_NAME -ErrorAction SilentlyContinue; "
             "if ($null -eq $t) { Write-Output '{\"enabled\":false}' } "
             "else { "
             "$tr = $t.Triggers | Select-Object -First 1; "
@@ -148,12 +148,14 @@ def query_daily_email_schedule(*, force_refresh: bool = False) -> dict[str, Any]
             "Write-Output (@{enabled=($t.State -ne 'Disabled');state=[string]$t.State;start_boundary=$sb;next_run=([string]$info.NextRunTime)} | ConvertTo-Json -Compress) "
             "}"
         )
+        ps_env = {**os.environ, "JA_TASK_NAME": SCHEDULE_TASK_NAME}
         proc = subprocess.run(
             ["powershell", "-NoProfile", "-Command", ps_cmd],
             capture_output=True,
             text=True,
             timeout=6,
             check=False,
+            env=ps_env,
         )
         raw = (proc.stdout or "").strip()
         data = json.loads(raw) if raw.startswith("{") else {}
@@ -218,20 +220,29 @@ def configure_daily_email_schedule(
 
     if enabled:
         ps_cmd = (
-            f"$action = New-ScheduledTaskAction -Execute '{task_exec}' -Argument '{task_arg}' -WorkingDirectory '{resolved_root}'; "
-            f"$trigger = New-ScheduledTaskTrigger -Daily -At '{clean_time}'; "
+            "$action = New-ScheduledTaskAction -Execute $env:JA_TASK_EXEC -Argument $env:JA_TASK_ARG -WorkingDirectory $env:JA_TASK_WORKDIR; "
+            "$trigger = New-ScheduledTaskTrigger -Daily -At $env:JA_TASK_TIME; "
             "$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries; "
-            f"Register-ScheduledTask -TaskName '{SCHEDULE_TASK_NAME}' -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null"
+            "Register-ScheduledTask -TaskName $env:JA_TASK_NAME -Action $action -Trigger $trigger -Settings $settings -Force | Out-Null"
         )
     else:
-        ps_cmd = f"Unregister-ScheduledTask -TaskName '{SCHEDULE_TASK_NAME}' -Confirm:$false -ErrorAction SilentlyContinue"
+        ps_cmd = "Unregister-ScheduledTask -TaskName $env:JA_TASK_NAME -Confirm:$false -ErrorAction SilentlyContinue"
 
+    ps_env = {
+        **os.environ,
+        "JA_TASK_NAME": SCHEDULE_TASK_NAME,
+        "JA_TASK_EXEC": task_exec,
+        "JA_TASK_ARG": task_arg,
+        "JA_TASK_WORKDIR": str(resolved_root),
+        "JA_TASK_TIME": clean_time,
+    }
     proc = subprocess.run(
         ["powershell", "-NoProfile", "-Command", ps_cmd],
         capture_output=True,
         text=True,
         timeout=10,
         check=False,
+        env=ps_env,
     )
     if proc.returncode != 0:
         raise RuntimeError(proc.stderr.strip() or proc.stdout.strip() or "修改计划任务失败")
@@ -675,18 +686,23 @@ def save_app_settings(
         eff_endpoint = str(sec.get("endpoint_url") or "").strip()
         eff_pid = str(sec.get("pairing_id") or "").strip()
         eff_secret = str(rin.get("relay_secret") or "").strip() or os.environ.get(sec["relay_secret_env"], "").strip()
-        if eff_enabled and eff_provider != "none" and eff_endpoint.startswith(("https://", "http://")) and eff_pid:
-            if not re.match(r"^[a-zA-Z0-9._-]{1,96}$", eff_pid):
-                raise ValueError("账户名（pairing_id）格式无效，仅支持 1-96 位字母、数字、点、下划线或短横线。")
-            from .cloud_relay import verify_remote_pairing_ownership
+        if rin.get("relay_secret") and len(str(rin["relay_secret"]).strip()) < 12:
+            raise ValueError("端到端加密口令长度至少需要 12 个字符（建议使用 16 位以上强随机口令）。")
+        if eff_enabled and eff_provider != "none" and eff_endpoint:
+            from .cloud_relay import _is_allowed_relay_endpoint, verify_remote_pairing_ownership
 
-            chk = verify_remote_pairing_ownership(eff_endpoint, eff_pid, eff_secret)
-            if chk.get("state") == "taken":
-                raise ValueError(
-                    str(chk.get("error") or "该账户名（pairing_id）已被占用，不允许重复使用，请更换独立账户名或核对原密码。")
-                )
-            if chk.get("state") == "invalid":
-                raise ValueError(str(chk.get("error") or "账户名（pairing_id）格式无效。"))
+            if not _is_allowed_relay_endpoint(eff_endpoint):
+                raise ValueError("远端云中继必须使用 HTTPS 地址（仅本机 127.0.0.1 / localhost 允许 HTTP 调试）。")
+            if eff_pid:
+                if not re.match(r"^[a-zA-Z0-9._-]{1,96}$", eff_pid):
+                    raise ValueError("账户名（pairing_id）格式无效，仅支持 1-96 位字母、数字、点、下划线或短横线。")
+                chk = verify_remote_pairing_ownership(eff_endpoint, eff_pid, eff_secret)
+                if chk.get("state") == "taken":
+                    raise ValueError(
+                        str(chk.get("error") or "该账户名（pairing_id）已被占用，不允许重复使用，请更换独立账户名或核对原密码。")
+                    )
+                if chk.get("state") == "invalid":
+                    raise ValueError(str(chk.get("error") or "账户名（pairing_id）格式无效。"))
 
         raw_cfg["cloud_relay"] = sec
         if rin.get("relay_secret"):
@@ -1065,10 +1081,14 @@ def import_resume_artifact(
 
     safe_name = Path(filename or "resume.txt").name
     suffix = Path(safe_name).suffix.lower() or ".txt"
+    if suffix not in _MASTER_DOC_EXTS:
+        raise ValueError(f"不支持的简历文件格式：{suffix}（仅支持 {', '.join(sorted(_MASTER_DOC_EXTS))}）")
     if content_base64:
         raw_bytes = base64.b64decode(content_base64.encode("ascii"))
     else:
         raw_bytes = (content_text or "").encode("utf-8")
+    if len(raw_bytes) > _MAX_RESUME_UPLOAD_BYTES:
+        raise ValueError("简历文件体积超过 20 MB 上限，请压缩后重试。")
     if not raw_bytes:
         raise ValueError("简历内容为空，请选择 PDF/DOCX/TXT/MD/HTML/JSON 文件或粘贴简历正文。")
 
@@ -1158,6 +1178,7 @@ def import_resume_artifact(
 
 
 _MASTER_DOC_EXTS = {".pdf", ".docx", ".md", ".txt", ".html", ".htm", ".json"}
+_MAX_RESUME_UPLOAD_BYTES = 20 * 1024 * 1024
 
 
 def _master_docs_dir(root: Path) -> Path:
@@ -1349,6 +1370,8 @@ def import_resume_batch(
         b64 = entry.get("content_base64")
         txt = entry.get("content_text")
         raw_bytes = base64.b64decode(str(b64).encode("ascii")) if b64 else str(txt or "").encode("utf-8")
+        if len(raw_bytes) > _MAX_RESUME_UPLOAD_BYTES:
+            raise ValueError(f"简历文件体积超过 20 MB 上限：{safe_name}")
         if not raw_bytes:
             continue
         (docs_dir / safe_name).write_bytes(raw_bytes)
