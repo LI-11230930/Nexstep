@@ -9,7 +9,7 @@
     <img src="https://img.shields.io/badge/Desktop-Electron%20%2B%20FastAPI-2e1065?style=flat-square" alt="Electron + FastAPI" />
     <img src="https://img.shields.io/badge/Python-3.12%2B-3776ab?style=flat-square" alt="Python 3.12+" />
     <img src="https://img.shields.io/badge/E2EE-AES--256--GCM-0f766e?style=flat-square" alt="AES-256-GCM" />
-    <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License MIT" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red?style=flat-square" alt="License MITNC-1.0" /></a>
   </p>
   <p>
     <a href="README.md">简体中文</a> | <strong>English</strong>
@@ -220,4 +220,4 @@ All personal profiles, credentials, and runtime outputs are strictly excluded fr
 
 ## License
 
-Released under the [MIT License](LICENSE).
+Released under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) (MIT-style terms for everyone except Anthropic, PBC).

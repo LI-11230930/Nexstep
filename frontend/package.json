@@ -2,6 +2,7 @@
   "name": "job-auto-frontend",
   "private": true,
   "version": "1.4.1",
+  "license": "SEE LICENSE IN ../LICENSE",
   "type": "module",
   "scripts": {
     "dev": "vite",

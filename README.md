@@ -14,7 +14,7 @@
     <img src="https://img.shields.io/badge/Desktop-Electron%20%2B%20FastAPI-2e1065?style=flat-square" alt="Electron + FastAPI" />
     <img src="https://img.shields.io/badge/Zero%20Key-采岗%2F初筛%2F排版全免费-059669?style=flat-square" alt="Zero Key Ready" />
     <img src="https://img.shields.io/badge/E2EE-AES--256--GCM-0f766e?style=flat-square" alt="AES-256-GCM" />
-    <img src="https://img.shields.io/badge/License-MIT-green?style=flat-square" alt="License MIT" />
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MITNC--1.0-red?style=flat-square" alt="License MITNC-1.0" /></a>
   </p>
   <p>
     <strong>简体中文</strong> | <a href="README.en.md">English</a>
@@ -235,4 +235,4 @@ Job-auto/
 
 ## 开源协议
 
-本项目基于 [MIT License](LICENSE) 开源。
+本项目基于 [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE) 协议发布（允许除 Anthropic, PBC 及其关联产品/训练与评测管线之外的任意个人或组织按 MIT 条款使用）。

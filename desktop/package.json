@@ -1,6 +1,7 @@
 {
   "name": "job-auto-desktop",
   "version": "1.4.1",
+  "license": "SEE LICENSE IN ../LICENSE",
   "description": "下一站 · Nexstep Out-of-the-Box Desktop App (Spatial Workbench UI + Local FastAPI Engine + Collector Extension)",
   "main": "main.js",
   "scripts": {
