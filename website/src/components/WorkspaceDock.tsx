@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
-import { WORKSPACES } from '../data/showcase';
+import { WORKSPACES } from '../content/showcase';
 
 export function WorkspaceDock() {
   const [activeId, setActiveId] = useState(WORKSPACES[0].id);

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { Check, Sparkles, Link2 } from 'lucide-react';
-import { RESUME_TEMPLATES, type TemplateId } from '../data/showcase';
+import { RESUME_TEMPLATES, type TemplateId } from '../content/showcase';
 
 export function TemplateShowcase() {
   const [selected, setSelected] = useState<TemplateId>('obsidian');

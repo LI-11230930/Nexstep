@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion, useScroll, useTransform } from 'motion/react';
 import { Play, Pause, Volume2, VolumeX, ExternalLink } from 'lucide-react';
-import { VIDEO_CHAPTERS } from '../data/showcase';
+import { VIDEO_CHAPTERS } from '../content/showcase';
 
 export function HeroVideoStage() {
   const containerRef = useRef<HTMLDivElement | null>(null);
