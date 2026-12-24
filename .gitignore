@@ -261,6 +261,8 @@ desktop/backend-bin/
 desktop/build-pyinstaller/
 frontend/node_modules/
 frontend/dist/
+website/node_modules/
+website/dist/
 !/frontend/src/lib/
 *.tsbuildinfo
 /start.bat
