@@ -5,6 +5,7 @@
     <strong>100% 本地隐私 · 确定性反幻觉 · 一岗一页 A4 定制简历 · 免配 API Key 也能直接使用</strong>
   </p>
   <p>
+    <a href="https://link01li.github.io/Nexstep/"><img src="https://img.shields.io/badge/Website-在线展示官网与视频-7c3aed?style=for-the-badge" alt="Official Showcase Website" /></a>
     <a href="https://github.com/LINK01LI/Nexstep/releases"><img src="https://img.shields.io/badge/Download-Windows%20.exe-2563eb?style=for-the-badge&logo=windows" alt="Download Windows Installer" /></a>
     <a href="https://github.com/LINK01LI/Nexstep/releases"><img src="https://img.shields.io/badge/Extension-Edge%20%2F%20Chrome%20ZIP-0f766e?style=for-the-badge" alt="Download Edge Companion Extension" /></a>
     <a href="https://github.com/LINK01LI/Nexstep/issues"><img src="https://img.shields.io/badge/Feedback-功能许愿池-f59e0b?style=for-the-badge" alt="Feature Requests & Issues" /></a>

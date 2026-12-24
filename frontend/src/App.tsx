@@ -347,7 +347,7 @@ export function App() {
               addToast('暂未检测到已发布的 GitHub Release，可稍后重试', 'info')
             }
           } else {
-            window.open('https://github.com/LI-11230930/Nexstep/releases', '_blank', 'noopener,noreferrer')
+            window.open('https://github.com/LINK01LI/Nexstep/releases', '_blank', 'noopener,noreferrer')
           }
           return
         } else if (action === 'batch_check') {
@@ -492,7 +492,7 @@ export function App() {
                   {/* Bottom Spatial Controls */}
                   <div className="flex flex-col items-center gap-1.5">
                     <a
-                      href="https://github.com/LI-11230930/Nexstep"
+                      href="https://github.com/LINK01LI/Nexstep"
                       target="_blank"
                       rel="noreferrer"
                       title="GitHub 开源主页 · 欢迎点 Star 或提建议"

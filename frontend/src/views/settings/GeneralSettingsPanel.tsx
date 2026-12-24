@@ -35,7 +35,7 @@ export function GeneralSettingsPanel({
         }
         return
       }
-      window.open('https://github.com/LI-11230930/Nexstep/releases', '_blank', 'noopener,noreferrer')
+      window.open('https://github.com/LINK01LI/Nexstep/releases', '_blank', 'noopener,noreferrer')
     } finally {
       setCheckingUpdate(false)
     }
